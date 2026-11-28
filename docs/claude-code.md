@@ -376,19 +376,28 @@ does not match what you asked for, or the manual-only flag described below.
     the current project: whether `.gitignore` covers the twelve patterns, a
     `gitleaks` scan, a grep for hardcoded credentials, and a check for sensitive
     files git is **already tracking**, which the gitignore rules cannot undo.
+    The gitleaks scan runs with `--redact` and reads its findings from a JSON
+    report rather than `-v`, which prints each finding's whole line, so a second
+    secret on that line would land in the transcript. It runs once with
+    gitleaks' built-in rules pinned and once per config source in effect, since
+    a repo's own config can hide a finding, and it reports a skipped path or a
+    0-byte scan as not audited, never as clean.
     Reports by severity with remediation. Ready to use as-is, and model-invocable
     rather than manual only.
   - [`audit-claude-config`](../claude/skills/audit-claude-config/) points the same
     idea at `~/.claude/` itself, looking for secrets or PII in memory files and
-    settings, plus a `gitleaks` sweep of the whole directory that covers
-    transcripts incidentally. Worth running before you push a dotfiles repo
-    containing your Claude config anywhere public. Ready to use as-is,
-    model-invocable.
+    settings, plus a `gitleaks` sweep of the whole directory, with the same
+    redaction and config handling, that covers transcripts incidentally. Worth
+    running before you push a dotfiles repo containing your Claude config
+    anywhere public. Ready to use as-is, model-invocable.
 
   Those two are the only skills here that both run shell commands **and** can be
   invoked by Claude on its own, so their `allowed-tools` are scoped to the exact
-  commands they need (`Bash(gitleaks:*)`, `Bash(git ls-files:*)`) rather than a
-  bare `Bash`. That distinction is worth understanding before you write your own:
+  commands they need (`Bash(git ls-files:*)`, `Bash(git check-ignore:*)`) rather
+  than a bare `Bash`. Neither pre-approves `gitleaks`: a prefix rule cannot
+  exclude a later flag, and `--report-path` replaces whatever file is at the path
+  it names, so each gitleaks call goes through the normal permission prompt.
+  That distinction is worth understanding before you write your own:
   `allowed-tools` **grants without prompting**, it does not restrict. A bare `Bash`
   on a model-invocable skill means Claude can decide to run the skill and then run
   any shell command inside it with no prompt. Check that line on every skill you
