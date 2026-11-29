@@ -392,9 +392,10 @@ does not match what you asked for, or the manual-only flag described below.
     anywhere public. Ready to use as-is, model-invocable.
 
   Those two are the only skills here that both run shell commands **and** can be
-  invoked by Claude on its own, so their `allowed-tools` are scoped to the exact
-  commands they need (`Bash(git ls-files:*)`, `Bash(git check-ignore:*)`) rather
-  than a bare `Bash`. Neither pre-approves `gitleaks`: a prefix rule cannot
+  invoked by Claude on its own, so their `allowed-tools` are scoped rather than a
+  bare `Bash`: `security-audit` pre-approves only `Bash(git ls-files:*)` and
+  `Bash(git check-ignore:*)`, and `audit-claude-config` no shell command at all,
+  only `Read`, `Glob` and `Grep`. Neither pre-approves `gitleaks`: a prefix rule cannot
   exclude a later flag, and `--report-path` replaces whatever file is at the path
   it names, so each gitleaks call goes through the normal permission prompt.
   That distinction is worth understanding before you write your own:
