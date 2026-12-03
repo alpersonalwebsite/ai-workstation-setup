@@ -295,9 +295,6 @@ probe "nested field selector"          allow "$API $GH1 -q '.last_response.code'
 # ⚠️ jq interpolation is backslash-paren, NOT dollar-paren. This fixture used ${D}
 # and so encoded an INVALID jq selector, which the old presence test could not
 # tell from a valid one. Corrected to the form real commands use.
-# ⚠️ jq interpolation is backslash-paren, NOT dollar-paren. This fixture used ${D}
-# and so encoded an INVALID jq selector, which the old presence test could not
-# tell from a valid one. Corrected to the form real commands use.
 probe "interpolated field"             allow "$API $GH1/deliveries -q '.[] | \"\\(.status_code)\"'"
 probe "unquoted selector"              allow "$API $GH1 -q .id"
 probe "selector in = form"             allow "$API $GH1 --jq=.id"

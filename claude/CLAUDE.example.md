@@ -21,7 +21,7 @@ in context. The rules below are a sensible starting point. Adapt them to you.
   prior behavior actually was. "Hardening" that narrows working input is a
   regression.
 - Brevity never drops verification status. Keep measured separate from inferred,
-  even when summarizing.
+  even when summarizing. Do not compress "awkward" into "impossible."
 - Self-authored inputs are fine; self-authored stand-ins are not. The test is
   whether the thing under test is real, not whether you chose the input. Probing a
   real library or system with values you invented is evidence. A fixture standing
