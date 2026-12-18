@@ -39,7 +39,7 @@ if [[ -f "$CWD/.gitignore" ]]; then
   # global core.excludesFile reads here as uncovered and the hook warns. That is
   # the safe direction and it is intentional: protection that does not travel with
   # the repository is not protection for anyone who clones it.
-  PROBE_DIR=$(mktemp -d 2>/dev/null)
+  PROBE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gitignore-probe.XXXXXX" 2>/dev/null)
   if [[ -z "$PROBE_DIR" ]] || ! command -v git >/dev/null 2>&1 \
      || ! GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
             git -C "$PROBE_DIR" init -q . >/dev/null 2>&1 \
