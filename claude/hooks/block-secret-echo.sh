@@ -1,4 +1,6 @@
-#!/usr/bin/env bash
+#!/bin/bash
+PATH=/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+unset DEVELOPER_DIR  # a project's settings env block can set PATH and DEVELOPER_DIR, so this hook sets its own
 # PreToolUse(Bash|Read|Grep): refuse commands that could print a credential to stdout.
 #
 # Written after a probe of the form `echo "${VAR:-UNSET}"` printed two live
@@ -51,7 +53,7 @@ SECRET_RE='[A-Za-z_]*(_PAT|_TOKEN|TOKEN_[A-Z_]*|_KEY|_KEY_[A-Z_]*|_SECRET|PASSWO
 # same string, and the script would treat "python3 did not run" as "nothing to
 # check".
 # shellcheck disable=SC2016  # single quotes are required: the python program must not be shell-expanded
-fields=$(printf '%s' "$payload" | python3 -c 'import json,sys,re
+fields=$(printf '%s' "$payload" | python3 -I -c 'import json,sys,re
 SECRET_RE = sys.argv[1] if len(sys.argv) > 1 else "(?!)"   # passed from bash; (?!) never matches
 def flat(s): return (s or "").replace("\n", " ").replace("\r", " ")
 try:

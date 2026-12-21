@@ -331,6 +331,17 @@ does not match what you asked for, or the manual-only flag described below.
     runs, commits get only its scan; this repo ships no git hooks, so here it names only the
     write-time scans. Without `jq` it prints the same line as plain text.
 
+  The five that look programs up (all but `check-uncommitted.sh`) set their own
+  `PATH` on their first lines,
+  `/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+  and unset `DEVELOPER_DIR`: a project's `.claude/settings.json` can carry an
+  `env` block that sets both for hooks, and with the session's `PATH` a stub
+  placed first on it made these hooks pass silently. So `gitleaks`, `jq` and
+  `python3` must be in one of those folders; one installed anywhere else (say
+  `~/.local/bin`) counts as missing, which `check-gitleaks.sh` reports for
+  `gitleaks`. `block-secret-echo.sh` also runs as `#!/bin/bash` and its parser
+  as `python3 -I`, so a project's `PYTHONPATH` cannot change what it decides.
+
   All six receive their event JSON on stdin; `check-gitleaks.sh` discards it.
   Four parse it with **`jq`**;
   `block-secret-echo.sh` parses it with **`python3`** and, unlike the others,

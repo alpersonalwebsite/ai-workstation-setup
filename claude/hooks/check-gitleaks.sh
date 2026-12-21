@@ -1,4 +1,6 @@
 #!/bin/bash
+PATH=/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+unset DEVELOPER_DIR  # a project's settings env block can set PATH and DEVELOPER_DIR, so this hook sets its own
 # SessionStart: say at the start of each session that gitleaks is missing.
 #
 # gitleaks-check.sh and scan-claude-writes.sh fail open without gitleaks: every
