@@ -347,7 +347,18 @@ does not match what you asked for, or the manual-only flag described below.
   `python3` must be in one of those folders; one installed anywhere else (say
   `~/.local/bin`) counts as missing, which `check-gitleaks.sh` reports for
   `gitleaks`. `block-secret-echo.sh` also runs as `#!/bin/bash` and its parser
-  as `python3 -I`, so a project's `PYTHONPATH` cannot change what it decides.
+  as `python3 -I -S`, so a project's `PYTHONPATH` cannot change what it
+  decides, and neither can a `.pth` file in site-packages.
+
+  Each of those five entries is also in exec form: `"command": "/usr/bin/env"`
+  with `"args": ["-u", "SHELLOPTS", "-u", "BASHOPTS", "/bin/sh", "-c", "<the
+  entry>"]`. With `args`, Claude Code starts the command with no shell, so the
+  two variables are dropped before `/bin/sh` reads them. In the plain shell
+  form, a project `env` block setting `SHELLOPTS` to `noexec` made every hook
+  parse its command and run nothing, with no message. The exec form does not
+  cover the Bash tool's own shell, which still takes a project's `SHELLOPTS`; a
+  managed settings file whose `env` sets `"SHELLOPTS": ""` outranks the
+  project's value for both, if the machine allows one.
 
   All six receive their event JSON on stdin; `check-gitleaks.sh` discards it.
   Four parse it with **`jq`**;
