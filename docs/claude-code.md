@@ -333,10 +333,17 @@ does not match what you asked for, or the manual-only flag described below.
 
   The five that look programs up (all but `check-uncommitted.sh`) set their own
   `PATH` on their first lines,
-  `/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+  `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin`,
   and unset `DEVELOPER_DIR`: a project's `.claude/settings.json` can carry an
   `env` block that sets both for hooks, and with the session's `PATH` a stub
-  placed first on it made these hooks pass silently. So `gitleaks`, `jq` and
+  placed first on it made these hooks pass silently. Their entries in
+  `settings.example.json` start them as `exec /usr/bin/env -i HOME="$HOME"
+  TMPDIR="$TMPDIR" PATH=... /bin/bash <hook>`, passing on only the variables
+  each reads, because the same block can also set `BASH_ENV`, a file bash runs
+  before a script's first line, or export a shell function named `printf` or
+  `[` that replaces the builtin inside the hook. gitleaks' own
+  `GITLEAKS_CONFIG` and `GITLEAKS_CONFIG_TOML` are not passed on, so a project
+  cannot point the scans at a config that allows everything. So `gitleaks`, `jq` and
   `python3` must be in one of those folders; one installed anywhere else (say
   `~/.local/bin`) counts as missing, which `check-gitleaks.sh` reports for
   `gitleaks`. `block-secret-echo.sh` also runs as `#!/bin/bash` and its parser

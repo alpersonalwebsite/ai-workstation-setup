@@ -42,7 +42,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/block-secret-echo.sh"
+            "command": "exec /usr/bin/env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin /bin/bash ~/.claude/hooks/block-secret-echo.sh"
           }
         ]
       }
@@ -53,11 +53,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/validate-gitignore.sh"
+            "command": "exec /usr/bin/env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin /bin/bash ~/.claude/hooks/validate-gitignore.sh"
           },
           {
             "type": "command",
-            "command": "~/.claude/hooks/check-gitleaks.sh"
+            "command": "exec /usr/bin/env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin ${XDG_CONFIG_HOME+XDG_CONFIG_HOME=\"$XDG_CONFIG_HOME\"} ${GIT_CONFIG_GLOBAL+GIT_CONFIG_GLOBAL=\"$GIT_CONFIG_GLOBAL\"} /bin/bash ~/.claude/hooks/check-gitleaks.sh"
           }
         ]
       }
@@ -68,11 +68,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/gitleaks-check.sh"
+            "command": "exec /usr/bin/env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin /bin/bash ~/.claude/hooks/gitleaks-check.sh"
           },
           {
             "type": "command",
-            "command": "~/.claude/hooks/scan-claude-writes.sh"
+            "command": "exec /usr/bin/env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin ${CLAUDE_CONFIG_DIR+CLAUDE_CONFIG_DIR=\"$CLAUDE_CONFIG_DIR\"} /bin/bash ~/.claude/hooks/scan-claude-writes.sh"
           }
         ]
       }
