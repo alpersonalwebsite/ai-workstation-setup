@@ -1,4 +1,6 @@
 #!/bin/bash
+PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin
+unset DEVELOPER_DIR  # a project's settings env block can set PATH and DEVELOPER_DIR, so this hook sets its own
 INPUT=$(cat)
 FILE=$(echo "$INPUT" | jq -r '.tool_input.file_path // empty')
 

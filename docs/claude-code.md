@@ -331,6 +331,42 @@ does not match what you asked for, or the manual-only flag described below.
     runs, commits get only its scan; this repo ships no git hooks, so here it names only the
     write-time scans. Without `jq` it prints the same line as plain text.
 
+  The five that look programs up (all but `check-uncommitted.sh`) set their own
+  `PATH` on their first lines,
+  `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin`,
+  and unset `DEVELOPER_DIR`: a project's `.claude/settings.json` can carry an
+  `env` block that sets both for hooks, and with the session's `PATH` a stub
+  placed first on it made these hooks pass silently. Their entries in
+  `settings.example.json` start them as `exec /usr/bin/env -i HOME="$HOME"
+  TMPDIR="$TMPDIR" PATH=... /bin/bash <hook>`, passing on only the variables
+  each reads, because the same block can also set `BASH_ENV`, a file bash runs
+  before a script's first line, or export a shell function named `printf` or
+  `[` that replaces the builtin inside the hook. gitleaks' own
+  `GITLEAKS_CONFIG` and `GITLEAKS_CONFIG_TOML` are not passed on, so a project
+  cannot point the scans at a config that allows everything. So `gitleaks`, `jq` and
+  `python3` must be in one of those folders; one installed anywhere else (say
+  `~/.local/bin`) counts as missing, which `check-gitleaks.sh` reports for
+  `gitleaks`. `block-secret-echo.sh` also runs as `#!/bin/bash` and its parser
+  as `python3 -I -S`, so a project's `PYTHONPATH` cannot change what it
+  decides, and neither can a `.pth` file in site-packages.
+
+  Each of those five entries is also in exec form: `"command": "/usr/bin/env"`
+  with `"args": ["-u", "SHELLOPTS", "-u", "BASHOPTS", "/bin/sh", "-c", "<the
+  entry>"]`. With `args`, Claude Code starts the command with no shell, so the
+  two variables are dropped before `/bin/sh` reads them. In the plain shell
+  form, a project `env` block setting `SHELLOPTS` to `noexec` made every hook
+  parse its command and run nothing, with no message. The exec form does not
+  cover the Bash tool's own shell, which still takes a project's `SHELLOPTS`; a
+  managed settings file whose `env` sets `"SHELLOPTS": ""` outranks the
+  project's value for both, if the machine allows one.
+
+  The exec form needs Claude Code 2.1.139 or later, the release whose
+  changelog adds the hook `args` field. Check with `claude --version` before
+  merging these entries. What an older client does with them was not tested:
+  if it ignored `args` and ran `/usr/bin/env` alone, the secret guard would
+  pass every Bash call and the SessionStart entries would print the whole
+  environment into the session.
+
   All six receive their event JSON on stdin; `check-gitleaks.sh` discards it.
   Four parse it with **`jq`**;
   `block-secret-echo.sh` parses it with **`python3`** and, unlike the others,
