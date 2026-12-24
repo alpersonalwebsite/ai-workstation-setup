@@ -70,7 +70,7 @@
               "BASHOPTS",
               "/bin/sh",
               "-c",
-              "exec /usr/bin/env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin /bin/bash ~/.claude/hooks/validate-gitignore.sh"
+              "exec /usr/bin/env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin ${XDG_CONFIG_HOME+XDG_CONFIG_HOME=\"$XDG_CONFIG_HOME\"} ${GIT_CONFIG_GLOBAL+GIT_CONFIG_GLOBAL=\"$GIT_CONFIG_GLOBAL\"} ${GIT_CONFIG_SYSTEM+GIT_CONFIG_SYSTEM=\"$GIT_CONFIG_SYSTEM\"} ${GIT_CONFIG_NOSYSTEM+GIT_CONFIG_NOSYSTEM=\"$GIT_CONFIG_NOSYSTEM\"} /bin/bash ~/.claude/hooks/validate-gitignore.sh"
             ]
           },
           {
@@ -83,7 +83,7 @@
               "BASHOPTS",
               "/bin/sh",
               "-c",
-              "exec /usr/bin/env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin ${XDG_CONFIG_HOME+XDG_CONFIG_HOME=\"$XDG_CONFIG_HOME\"} ${GIT_CONFIG_GLOBAL+GIT_CONFIG_GLOBAL=\"$GIT_CONFIG_GLOBAL\"} /bin/bash ~/.claude/hooks/check-gitleaks.sh"
+              "exec /usr/bin/env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin ${XDG_CONFIG_HOME+XDG_CONFIG_HOME=\"$XDG_CONFIG_HOME\"} ${GIT_CONFIG_GLOBAL+GIT_CONFIG_GLOBAL=\"$GIT_CONFIG_GLOBAL\"} ${GIT_CONFIG_SYSTEM+GIT_CONFIG_SYSTEM=\"$GIT_CONFIG_SYSTEM\"} ${GIT_CONFIG_NOSYSTEM+GIT_CONFIG_NOSYSTEM=\"$GIT_CONFIG_NOSYSTEM\"} /bin/bash ~/.claude/hooks/check-gitleaks.sh"
             ]
           }
         ]
