@@ -66,7 +66,7 @@ Inside tmux, `prefix + I` installs the plugins on first run.
 
 There are two ways, and they end in different places:
 
-- **Copy, to try it out.** Copy the files you want into `~/.claude/`, `chmod +x` the shell scripts, and merge `settings.example.json` into your own `settings.json`. Fastest, and fine while you decide what to keep.
+- **Copy, to try it out.** Copy the files you want into `~/.claude/`, `chmod +x` the shell scripts, and merge `settings.example.json` into your own `settings.json` (its hook entries need Claude Code 2.1.139 or later; check with `claude --version`). Fastest, and fine while you decide what to keep.
 - **Stow, to keep it.** Put the files in a dotfiles repo and let GNU Stow symlink them into `~/.claude/`, so your edits are version-controlled and come back on a new machine. This is how the setup runs day to day, so read [Keep `~/.claude` in a dotfiles repo with GNU Stow](docs/claude-code.md#keep-claude-in-a-dotfiles-repo-with-gnu-stow) before you copy anything and save yourself moving the same files twice.
 
 Either way, [Claude Code config and skills](docs/claude-code.md#claude-code-config-and-skills) says what each file does and how to check it is live.

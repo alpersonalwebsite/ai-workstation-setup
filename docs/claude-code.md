@@ -360,6 +360,13 @@ does not match what you asked for, or the manual-only flag described below.
   managed settings file whose `env` sets `"SHELLOPTS": ""` outranks the
   project's value for both, if the machine allows one.
 
+  The exec form needs Claude Code 2.1.139 or later, the release whose
+  changelog adds the hook `args` field. Check with `claude --version` before
+  merging these entries. What an older client does with them was not tested:
+  if it ignored `args` and ran `/usr/bin/env` alone, the secret guard would
+  pass every Bash call and the SessionStart entries would print the whole
+  environment into the session.
+
   All six receive their event JSON on stdin; `check-gitleaks.sh` discards it.
   Four parse it with **`jq`**;
   `block-secret-echo.sh` parses it with **`python3`** and, unlike the others,
