@@ -301,10 +301,12 @@ does not match what you asked for, or the manual-only flag described below.
     wholesale. It is name-shape based, so it never reads a value and a literal
     mention of a name (grep, docs, `.env.example`) is fine. Its two regression
     suites are in [`claude/hooks/tests/`](../claude/hooks/tests/).
-  - `validate-gitignore.sh` (**SessionStart**) warns when the project's
-    `.gitignore` is missing or lacks the patterns that keep secrets and build junk
-    out of git. It strips comment lines first, so a comment mentioning `.env` does
-    not satisfy the check for it.
+  - `validate-gitignore.sh` (**SessionStart**) warns, in a git repo, when the
+    root's `.gitignore` is missing or lacks the patterns that keep secrets and
+    build junk out of git, or when an env file is already tracked. It asks git
+    what is ignored rather than reading the file, so a comment mentioning `.env`
+    does not satisfy the check for it. A folder that is not a git repo is silent.
+    The warning goes to both the user and Claude.
   - `gitleaks-check.sh` (**PostToolUse** on Write and Edit) runs `gitleaks` on the
     file just written (following it if it is a symlink) and **exits 2** on a hit, which shows the finding (rule and
     line, never the value) to Claude; the write has already happened, so it
@@ -315,14 +317,16 @@ does not match what you asked for, or the manual-only flag described below.
     `~/.claude/` itself (or `$CLAUDE_CONFIG_DIR` when set), since instructions
     and memory are a place secrets get pasted. Memory files under
     `projects/*/memory/` are scanned; transcripts and runtime dirs are not.
-    On a hit it **exits 2**, which shows its stderr to Claude: a PostToolUse
-    hook's stderr on exit 0 reaches only the debug log, and the write has
+    On a hit it **exits 2**, which shows its stderr to Claude: Claude
+    never sees a hook's stderr on exit 0, and the write has
     already happened, so it reports rather than blocks. The warning names each
     rule and line, never the value, and a gitleaks error is reported as a
     failed scan rather than a finding.
-  - `check-uncommitted.sh` (**Stop**) warns at session end when the working tree
-    has uncommitted changes, naming the repo and counting modified versus
-    untracked. Never blocks.
+  - `check-uncommitted.sh` (**Stop**) shows the user a warning when Claude finishes
+    with uncommitted changes, naming the repo and counting modified versus
+    untracked: once per repo per session, and again after the repo has been
+    clean. It keeps its markers in `~/.local/state/claude-check-uncommitted/`.
+    Never blocks.
   - `check-gitleaks.sh` (**SessionStart**) says at the start of each session
     (a resumed one included) that `gitleaks` is missing and the two scanners
     above are therefore skipping every write, with the install command. It prints nothing when gitleaks is

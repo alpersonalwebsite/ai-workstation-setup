@@ -8,7 +8,25 @@ CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
 
 WARNINGS=()
 
-[[ ! -f "$CWD/.gitignore" ]] && WARNINGS+=("No .gitignore found")
+# ONLY A GIT REPOSITORY IS CHECKED, AND AT ITS ROOT. Nothing in a plain folder can
+# be committed, and a session started in a subfolder is covered by the root's
+# .gitignore. "Not a repository" is read from git's own words, because rev-parse
+# exits 128 for that and for a repository it cannot read (a broken config, another
+# owner), and the second must not pass for the first.
+ROOT=$CWD
+GIT_READS=1
+if command -v git >/dev/null 2>&1; then
+  if TOP=$(LC_ALL=C git -C "$CWD" rev-parse --show-toplevel 2>&1); then
+    ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)
+  else
+    case "$TOP" in
+      *"not a git repository"*|*"must be run in a work tree"*) exit 0 ;;
+    esac
+    GIT_READS=
+  fi
+fi
+
+[[ ! -f "$ROOT/.gitignore" ]] && WARNINGS+=("No .gitignore found")
 
 # ONE validated cleanup path for the probe directory, used by both exits below.
 # `rm -rf` on an interpolated variable is worth gating even when the value comes
@@ -21,7 +39,7 @@ cleanup_probe() {
   rm -rf "$PROBE_DIR"
 }
 
-if [[ -f "$CWD/.gitignore" ]]; then
+if [[ -f "$ROOT/.gitignore" ]]; then
   # ASK GIT WHAT IS ACTUALLY IGNORED. Do not grep the .gitignore text.
   #
   # Every earlier version tested whether a pattern was MENTIONED in the file,
@@ -45,7 +63,7 @@ if [[ -f "$CWD/.gitignore" ]]; then
   if [[ -z "$PROBE_DIR" ]] || ! command -v git >/dev/null 2>&1 \
      || ! GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
             git -C "$PROBE_DIR" init -q . >/dev/null 2>&1 \
-     || ! cp "$CWD/.gitignore" "$PROBE_DIR/.gitignore" 2>/dev/null; then
+     || ! cp "$ROOT/.gitignore" "$PROBE_DIR/.gitignore" 2>/dev/null; then
     # FAIL CLOSED. A control that cannot run must not report success by staying
     # silent, which is the defect this file has had to fix in several places.
     WARNINGS+=("gitignore coverage NOT CHECKED (git or mktemp unavailable)")
@@ -126,11 +144,9 @@ fi
 # an env file BEFORE the pattern existed goes silent above the moment the pattern
 # is added, while the plaintext blob stays in the tree and in history.
 #
-# GIT IS TESTED SEPARATELY FROM THE WORK-TREE QUESTION. `rev-parse` returns
-# non-zero both when git is missing and when this is simply not a repository, and
-# treating those alike let the whole control be skipped in silence when the tool
-# was absent. Measured: with git off PATH the hook warned about gitignore coverage
-# and said nothing at all about the tracked-file check.
+# GIT MISSING AND GIT UNABLE TO READ THE REPOSITORY EACH SAY SO. Measured: with git
+# off PATH the hook once warned about gitignore coverage and said nothing at all
+# about the tracked-file check.
 #
 # BOTH TESTS ARE SCOPED TO THE BASENAME. Filtering the whole path silently dropped
 # a real secret at `examples/audit.env`, because the directory carries the word.
@@ -151,20 +167,25 @@ fi
 # `x/.env.EXAMPLE` is not flagged, `AUDIT.ENV` is.
 if ! command -v git >/dev/null 2>&1; then
   WARNINGS+=("tracked-file check NOT PERFORMED (git unavailable)")
-elif git -C "$CWD" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  if TRACKED=$(git -C "$CWD" ls-files 2>/dev/null); then
-    TRACKED_ENV=$(printf '%s\n' "$TRACKED" \
-      | awk -F/ '{ b = tolower($NF) }
-                 (b ~ /^\.env(rc)?($|[._-])/ || b ~ /\.env$/) \
-                 && b !~ /[._-](example|sample|template)$/ { print }')
-    [[ -n "$TRACKED_ENV" ]] && WARNINGS+=("env file(s) already TRACKED, gitignore will not untrack: $(printf '%s' "$TRACKED_ENV" | tr '\n' ' ')")
-  else
-    # Same rule as above: could not look is not the same as nothing found.
-    WARNINGS+=("tracked-file check NOT PERFORMED (git ls-files failed)")
-  fi
+elif [[ -z "$GIT_READS" ]]; then
+  WARNINGS+=("tracked-file check NOT PERFORMED (git could not read this repository)")
+elif TRACKED=$(git -C "$ROOT" ls-files 2>/dev/null); then
+  TRACKED_ENV=$(printf '%s\n' "$TRACKED" \
+    | awk -F/ '{ b = tolower($NF) }
+               (b ~ /^\.env(rc)?($|[._-])/ || b ~ /\.env$/) \
+               && b !~ /[._-](example|sample|template)$/ { print }')
+  [[ -n "$TRACKED_ENV" ]] && WARNINGS+=("env file(s) already TRACKED, gitignore will not untrack: $(printf '%s' "$TRACKED_ENV" | tr '\n' ' ')")
+else
+  # Same rule as above: could not look is not the same as nothing found.
+  WARNINGS+=("tracked-file check NOT PERFORMED (git ls-files failed)")
 fi
 
 if [[ ${#WARNINGS[@]} -gt 0 ]]; then
-  echo "SECURITY WARNING: ${WARNINGS[*]}" >&2
+  # systemMessage shows it to the user and additionalContext gives it to Claude.
+  # Not stderr: Claude never sees the stderr of a hook that exits 0, and reading it
+  # yourself takes debug logging (code.claude.com/docs/en/hooks, read 2026-12-27).
+  MSG=$(printf '%s; ' "${WARNINGS[@]}")
+  jq -nc --arg m "SECURITY WARNING: ${MSG%; }" \
+    '{systemMessage:$m, hookSpecificOutput:{hookEventName:"SessionStart", additionalContext:$m}}'
 fi
 exit 0

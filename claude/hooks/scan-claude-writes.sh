@@ -30,10 +30,10 @@ esac
 [[ ! -f "$FILE" ]] && exit 0
 
 # Exit 2 is how a PostToolUse hook gets a warning seen: Claude Code shows its
-# stderr to Claude, while the stderr of a hook that exits 0 reaches only the debug
-# log ("Claude never sees stderr from a hook that exits 0", code.claude.com/docs/en/hooks,
-# read 2026-11-02). Until then this hook printed and exited 0, so no warning was
-# ever seen. The write has already happened: PostToolUse cannot undo or block it.
+# stderr to Claude, while "Claude never sees stderr from a hook that exits 0"
+# and reading it yourself takes debug logging (code.claude.com/docs/en/hooks, read
+# 2026-11-02). Until then this hook printed and exited 0, so no warning reached
+# Claude. The write has already happened: PostToolUse cannot undo or block it.
 #
 # --exit-code 3 keeps a finding apart from gitleaks' own errors, which exit 1
 # (measured 2026-11-02: a clean file with GITLEAKS_CONFIG pointing at a missing
