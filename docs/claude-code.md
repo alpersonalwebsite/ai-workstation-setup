@@ -324,8 +324,8 @@ does not match what you asked for, or the manual-only flag described below.
     failed scan rather than a finding.
   - `check-uncommitted.sh` (**Stop**) shows the user a warning when Claude finishes
     with uncommitted changes, naming the repo and counting modified versus
-    untracked: once per repo per session, and again after the repo has been
-    clean. It keeps its markers in `~/.local/state/claude-check-uncommitted/`.
+    untracked: once per repo per session, and again once a reply has ended with
+    the repo clean. It keeps its markers in `~/.local/state/claude-check-uncommitted/`.
     Never blocks.
   - `check-gitleaks.sh` (**SessionStart**) says at the start of each session
     (a resumed one included) that `gitleaks` is missing and the two scanners

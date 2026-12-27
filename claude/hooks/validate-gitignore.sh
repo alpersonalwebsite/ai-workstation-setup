@@ -10,20 +10,22 @@ WARNINGS=()
 
 # ONLY A GIT REPOSITORY IS CHECKED, AND AT ITS ROOT. Nothing in a plain folder can
 # be committed, and a session started in a subfolder is covered by the root's
-# .gitignore. "Not a repository" is read from git's own words, because rev-parse
-# exits 128 for that and for a repository it cannot read (a broken config, another
-# owner), and the second must not pass for the first.
-ROOT=$CWD
+# .gitignore. When git gives no root, a `.git` entry above the session's folder
+# decides, not git's message: git says "not a git repository" for a plain folder and
+# also for a damaged one (no HEAD, a worktree whose main checkout moved; measured),
+# and the second must not pass for the first.
 GIT_READS=1
-if command -v git >/dev/null 2>&1; then
-  if TOP=$(LC_ALL=C git -C "$CWD" rev-parse --show-toplevel 2>&1); then
-    ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)
-  else
-    case "$TOP" in
-      *"not a git repository"*|*"must be run in a work tree"*) exit 0 ;;
-    esac
-    GIT_READS=
-  fi
+if ! ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null); then
+  # Inside .git, or a bare repository: git reads it, but it has no working tree.
+  git -C "$CWD" rev-parse --git-dir >/dev/null 2>&1 && exit 0
+  [[ -d "$CWD" ]] || exit 0
+  GIT_READS=
+  ROOT=$CWD
+  until [[ -e "$ROOT/.git" ]]; do
+    [[ "$ROOT" == */* && "$ROOT" != / ]] || exit 0
+    ROOT=${ROOT%/*}
+    ROOT=${ROOT:-/}
+  done
 fi
 
 [[ ! -f "$ROOT/.gitignore" ]] && WARNINGS+=("No .gitignore found")

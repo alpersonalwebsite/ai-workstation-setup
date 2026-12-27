@@ -6,7 +6,8 @@
 # ONCE PER REPO PER SESSION. Stop fires after every reply, so the same line would
 # otherwise follow each one while work is under way. A marker file records that
 # this session was told about this repo; finding the repo clean removes it, so the
-# next uncommitted work is reported again. With no usable session id, or nowhere to
+# next uncommitted work is reported again (a commit and new edits within one reply
+# leave no clean stop, so they are not). With no usable session id, or nowhere to
 # write the marker, it warns every time rather than never.
 
 INPUT=$(cat)
@@ -23,7 +24,6 @@ git -C "$CWD" rev-parse --git-dir &>/dev/null || exit 0
 REPO_ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null) || exit 0
 REPO_NAME=$(basename "$REPO_ROOT")
 
-# From the root, so a session in a subfolder counts the whole repo.
 STATUS=$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null) || exit 0
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/claude-check-uncommitted"
@@ -36,7 +36,10 @@ if [[ -z "$STATUS" ]]; then
   [[ -n "$MARKER" ]] && rm -f "$MARKER"
   exit 0
 fi
-[[ -n "$MARKER" && -f "$MARKER" ]] && exit 0
+if [[ -n "$MARKER" && -f "$MARKER" ]]; then
+  touch "$MARKER" 2>/dev/null  # still in use, so the cleanup below spares it
+  exit 0
+fi
 
 TOTAL=$(echo "$STATUS" | wc -l | tr -d ' ')
 UNTRACKED=$(echo "$STATUS" | grep -cE '^\?\?' || true)
