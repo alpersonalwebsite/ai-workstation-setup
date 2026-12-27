@@ -176,7 +176,14 @@ elif TRACKED=$(git -C "$ROOT" ls-files 2>/dev/null); then
     | awk -F/ '{ b = tolower($NF) }
                (b ~ /^\.env(rc)?($|[._-])/ || b ~ /\.env$/) \
                && b !~ /[._-](example|sample|template)$/ { print }')
-  [[ -n "$TRACKED_ENV" ]] && WARNINGS+=("env file(s) already TRACKED, gitignore will not untrack: $(printf '%s' "$TRACKED_ENV" | tr '\n' ' ')")
+  if [[ -n "$TRACKED_ENV" ]]; then
+    # The first ten, then a count: jq gets the message as one argument, and with
+    # 8,000 long paths it could not start and the whole warning was lost (measured).
+    LISTED=$(printf '%s\n' "$TRACKED_ENV" | sed -n '1,10p' | tr '\n' ' ')
+    MORE=$(( $(printf '%s\n' "$TRACKED_ENV" | wc -l) - 10 ))
+    [[ $MORE -gt 0 ]] && LISTED+="and $MORE more"
+    WARNINGS+=("env file(s) already TRACKED, gitignore will not untrack: ${LISTED% }")
+  fi
 else
   # Same rule as above: could not look is not the same as nothing found.
   WARNINGS+=("tracked-file check NOT PERFORMED (git ls-files failed)")

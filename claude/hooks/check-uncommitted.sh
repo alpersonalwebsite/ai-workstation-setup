@@ -52,14 +52,15 @@ PARTS=()
 JOINED=$(printf "%s, " "${PARTS[@]}")
 JOINED=${JOINED%, }
 
+# systemMessage only, shown to the user. additionalContext from a Stop hook makes
+# Claude carry on instead of stopping, and stderr with exit 0 may go unseen
+# (code.claude.com/docs/en/hooks, read 2026-12-27).
+jq -nc --arg m "UNCOMMITTED CHANGES in $REPO_NAME: $JOINED" '{systemMessage:$m}' || exit 0
+
+# Only once the message is out, so one that failed is tried again at the next stop.
 if [[ -n "$MARKER" ]] && mkdir -p "$STATE_DIR" 2>/dev/null; then
   : 2>/dev/null > "$MARKER"
   # Sessions end without telling this hook, so old markers are cleared here.
   find "$STATE_DIR" -type f -mtime +7 -delete 2>/dev/null
 fi
-
-# systemMessage only, shown to the user. additionalContext from a Stop hook makes
-# Claude carry on instead of stopping, and stderr with exit 0 may go unseen
-# (code.claude.com/docs/en/hooks, read 2026-12-27).
-jq -nc --arg m "UNCOMMITTED CHANGES in $REPO_NAME: $JOINED" '{systemMessage:$m}'
 exit 0
