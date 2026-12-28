@@ -9,20 +9,27 @@ CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
 WARNINGS=()
 
 # ONLY A GIT REPOSITORY IS CHECKED, AND AT ITS ROOT. Nothing in a plain folder can
-# be committed, and a session started in a subfolder is covered by the root's
-# .gitignore. When git gives no root, a `.git` entry above the session's folder
-# decides, not git's message: git says "not a git repository" for a plain folder and
-# also for a damaged one (no HEAD, a worktree whose main checkout moved; measured),
-# and the second must not pass for the first.
+# be committed until `git init`, after which the next session checks it, and a
+# session started in a subfolder is covered by the root's .gitignore. When git gives
+# no root, a `.git` entry above the session's folder decides, not git's message: git
+# says "not a git repository" for a plain folder and also for a damaged one (no HEAD,
+# a worktree whose main checkout moved; measured), and the second must not pass for
+# the first.
 GIT_READS=1
 if ! ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null); then
-  # Inside .git, or a bare repository: git reads it, but it has no working tree.
-  git -C "$CWD" rev-parse --git-dir >/dev/null 2>&1 && exit 0
-  [[ -d "$CWD" ]] || exit 0
-  GIT_READS=
-  ROOT=$CWD
+  if INSIDE=$(git -C "$CWD" rev-parse --is-inside-git-dir 2>/dev/null); then
+    # Inside .git, or in a bare repository: no files to check.
+    [[ "$INSIDE" == true ]] && exit 0
+    # core.bare=true. With files tracked it is a checkout marked bare, checked like
+    # any other; with none it is the folder around a bare repository and its worktrees.
+    [[ -n $(git -C "$CWD" ls-files 2>/dev/null) ]] || exit 0
+  else
+    GIT_READS=
+  fi
+  # The real path, so a link into a subfolder still leads up to the repository.
+  ROOT=$(cd -P "$CWD" 2>/dev/null && pwd) || exit 0
   until [[ -e "$ROOT/.git" ]]; do
-    [[ "$ROOT" == */* && "$ROOT" != / ]] || exit 0
+    [[ "$ROOT" != / ]] || exit 0
     ROOT=${ROOT%/*}
     ROOT=${ROOT:-/}
   done
