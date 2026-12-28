@@ -188,8 +188,9 @@ elif [[ -z "$GIT_READS" ]]; then
   WARNINGS+=("tracked-file check NOT PERFORMED (git could not read this repository)")
 # -z, since without it git prints a path with an accent or a quote in it as
 # "caf\303\251/prod.env", which ends in a quote and matches no pattern below. A line
-# break inside a name becomes `?`, as `ls` shows it, so the name stays in one piece.
-elif TRACKED=$(set -o pipefail; git -C "$ROOT" ls-files -z 2>/dev/null | LC_ALL=C tr '\0\n' '\n?'); then
+# break or other control character in a name becomes `?`, as `ls` shows it, so the
+# name stays in one piece and cannot restyle the message.
+elif TRACKED=$(set -o pipefail; git -C "$ROOT" ls-files -z 2>/dev/null | LC_ALL=C tr '\0\001-\037\177' '\n?'); then
   TRACKED_ENV=$(printf '%s\n' "$TRACKED" \
     | LC_ALL=C awk -F/ '{ b = tolower($NF) }
                (b ~ /^\.env(rc)?($|[._-])/ || b ~ /\.env$/) \
