@@ -21,8 +21,10 @@ if ! ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null); then
     # Inside .git, or in a bare repository: no files to check.
     [[ "$INSIDE" == true ]] && exit 0
     # core.bare=true. With files tracked it is a checkout marked bare, checked like
-    # any other; with none it is the folder around a bare repository and its worktrees.
-    [[ -n $(git -C "$CWD" ls-files 2>/dev/null) ]] || exit 0
+    # any other. With none it is taken for the folder around a bare repository and its
+    # worktrees; a marked checkout with nothing tracked yet looks the same to git. A
+    # failed listing is neither: it goes on, and is reported below.
+    TRACKED=$(git -C "$CWD" ls-files 2>/dev/null) && [[ -z "$TRACKED" ]] && exit 0
   else
     GIT_READS=
   fi
