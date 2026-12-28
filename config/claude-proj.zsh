@@ -11,6 +11,8 @@
 #   initclaude  scaffold a CLAUDE.md (project memory) in the current folder.
 #   claude-extension
 #               run Claude Code as a second account, using its own config dir.
+#
+# Your own additions go in ~/.claude-proj.local.zsh, which this file loads last.
 
 # List Claude Code's known project dirs, deduped. Order follows $PROJ_SORT:
 #   recent (default) = most-recently-active first
@@ -138,3 +140,11 @@ claude-extension() {
   CLAUDE_LAUNCHER=claude-extension \
   CLAUDE_CONFIG_DIR="$HOME/.claude-extension" claude "$@"
 }
+
+# Your own launchers and settings go in ~/.claude-proj.local.zsh: setup.sh
+# replaces this file but never touches that one. Loaded last, so it wins.
+# Write launchers as functions: an alias named like a function above makes
+# sourcing this file again in the same shell a parse error.
+if [[ -f "$HOME/.claude-proj.local.zsh" ]]; then
+  source "$HOME/.claude-proj.local.zsh"
+fi
