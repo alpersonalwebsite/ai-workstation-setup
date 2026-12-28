@@ -16,6 +16,12 @@ WARNINGS=()
 # a worktree whose main checkout moved; measured), and the second must not pass for
 # the first.
 GIT_READS=1
+# has_git DIR: DIR holds a `.git` that is or was a repository's. A link counts even
+# when its target is gone; an empty folder does not, and git goes on up past it too.
+has_git() {
+  [[ -e "$1/.git" || -L "$1/.git" ]] || return 1
+  ! [[ -d "$1/.git" && -r "$1/.git" && -z $(ls -A "$1/.git") ]]
+}
 if ! ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null); then
   if INSIDE=$(git -C "$CWD" rev-parse --is-inside-git-dir 2>/dev/null); then
     # Inside .git, or in a bare repository: no files to check.
@@ -30,7 +36,7 @@ if ! ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null); then
   fi
   # The real path, so a link into a subfolder still leads up to the repository.
   ROOT=$(cd -P "$CWD" 2>/dev/null && pwd) || exit 0
-  until [[ -e "$ROOT/.git" ]]; do
+  until has_git "$ROOT"; do
     [[ "$ROOT" != / ]] || exit 0
     ROOT=${ROOT%/*}
     ROOT=${ROOT:-/}
@@ -180,9 +186,11 @@ if ! command -v git >/dev/null 2>&1; then
   WARNINGS+=("tracked-file check NOT PERFORMED (git unavailable)")
 elif [[ -z "$GIT_READS" ]]; then
   WARNINGS+=("tracked-file check NOT PERFORMED (git could not read this repository)")
-elif TRACKED=$(git -C "$ROOT" ls-files 2>/dev/null); then
+# -z, since without it git prints a path with an accent or a quote in it as
+# "caf\303\251/prod.env", which ends in a quote and matches no pattern below.
+elif TRACKED=$(set -o pipefail; git -C "$ROOT" ls-files -z 2>/dev/null | LC_ALL=C tr '\0' '\n'); then
   TRACKED_ENV=$(printf '%s\n' "$TRACKED" \
-    | awk -F/ '{ b = tolower($NF) }
+    | LC_ALL=C awk -F/ '{ b = tolower($NF) }
                (b ~ /^\.env(rc)?($|[._-])/ || b ~ /\.env$/) \
                && b !~ /[._-](example|sample|template)$/ { print }')
   if [[ -n "$TRACKED_ENV" ]]; then
