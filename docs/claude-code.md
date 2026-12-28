@@ -695,12 +695,13 @@ does, and the wrapper needs a different approach.
 
    When both accounts belong to the same organization, the variable from that
    changelog entry, `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, turns the dialog off:
-   - **For one account:** add `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 \` as the
-     first line inside its wrapper from step 4. Edit `config/claude-proj.zsh` in
-     this repo and rerun `setup.sh`; an edit to the installed
-     `~/.claude-proj.zsh` alone is replaced on the next run.
+   - **For one account:** copy its wrapper from step 4 into
+     `~/.claude-proj.local.zsh` and add `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 \`
+     as the first line inside it. That file loads last, so its copy wins, and
+     `setup.sh` never touches it.
    - **For every account:** put `export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` in
-     your shell startup file. It reaches every launcher started from that shell.
+     `~/.claude-proj.local.zsh`. It reaches every launcher started from that
+     shell.
 
    Either way, open a new terminal and restart any running session to pick it up.
 4. **Use the shell wrapper.** `config/claude-proj.zsh` already ships a
@@ -729,7 +730,9 @@ does, and the wrapper needs a different approach.
    started through the wrapper renders `claude-extension  [<model>]  ctx …`, and
    a plain `claude` renders `claude  [<model>]  ctx …`.
 
-   Set `CLAUDE_LAUNCHER` in any other wrapper you add. If you forget, the script
+   Put any other wrapper you add in `~/.claude-proj.local.zsh`, which
+   `~/.claude-proj.zsh` loads last and `setup.sh` never touches, and set
+   `CLAUDE_LAUNCHER` in it. If you forget, the script
    falls back to deriving the label from `CLAUDE_CONFIG_DIR`, which a
    second-account wrapper sets anyway: `$HOME/.claude-extension` gives
    `claude-extension`, and unset or `$HOME/.claude` gives `claude`. The fallback

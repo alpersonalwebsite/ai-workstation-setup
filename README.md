@@ -110,6 +110,7 @@ Session layout and working directories are saved either way; this only affects t
 
 **Nothing in your home directory is overwritten without a backup.**
 Both `~/.tmux.conf` and `~/.claude-proj.zsh` are copied to a timestamped `.backup.` file before being replaced, and left alone when identical.
+Put your own launchers and settings in `~/.claude-proj.local.zsh`: `~/.claude-proj.zsh` loads it last, and `setup.sh` never touches it.
 
 ## What is in the repo
 
