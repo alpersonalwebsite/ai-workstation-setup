@@ -696,8 +696,22 @@ does, and the wrapper needs a different approach.
    ```
    The variable comes from the same changelog entry. It is not set by
    `setup.sh`, because the dialog is also the warning that the resuming account's
-   organization may be able to read the whole conversation. Leave the dialog on
-   if the accounts belong to different organizations.
+   organization may be able to read the whole conversation.
+
+   The export turns the dialog off for every account started from that shell. If
+   any of your accounts belongs to a different organization, do not export it.
+   Set it only in the wrapper (step 4) of an account that should skip the dialog,
+   and every other launcher keeps it:
+   ```bash
+   claude-extension() {
+     CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 \
+     CLAUDE_LAUNCHER=claude-extension \
+     CLAUDE_CONFIG_DIR="$HOME/.claude-extension" claude "$@"
+   }
+   ```
+   That wrapper then resumes any shared session without the warning, including
+   one started under the other organization, so leave the variable out of it too
+   if that is the case you want to be warned about.
 4. **Use the shell wrapper.** `config/claude-proj.zsh` already ships a
    `claude-extension` function alongside `proj` and `initclaude`, so `setup.sh`
    installs it for you:
