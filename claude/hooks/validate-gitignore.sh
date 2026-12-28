@@ -188,11 +188,13 @@ elif [[ -z "$GIT_READS" ]]; then
   WARNINGS+=("tracked-file check NOT PERFORMED (git could not read this repository)")
 # -z, since without it git prints a path with an accent or a quote in it as
 # "caf\303\251/prod.env", which ends in a quote and matches no pattern below. A line
-# break or other control character in a name becomes `?`, as `ls` shows it, so the
-# name stays in one piece and cannot restyle the message.
+# break or other ASCII control character in a name becomes `?`, so the name stays in
+# one piece and an escape code in it does nothing. Controls outside ASCII, such as
+# U+009B, are left as they are.
 elif TRACKED=$(set -o pipefail; git -C "$ROOT" ls-files -z 2>/dev/null | LC_ALL=C tr '\0\001-\037\177' '\n?'); then
   TRACKED_ENV=$(printf '%s\n' "$TRACKED" \
-    | LC_ALL=C awk -F/ '{ b = tolower($NF) }
+    | LC_ALL=C awk -F/ 'seen[$0]++ { next }  # a file in a merge conflict is listed up to three times
+               { b = tolower($NF) }
                (b ~ /^\.env(rc)?($|[._-])/ || b ~ /\.env$/) \
                && b !~ /[._-](example|sample|template)$/ { print }')
   if [[ -n "$TRACKED_ENV" ]]; then
