@@ -325,8 +325,8 @@ does not match what you asked for, or the manual-only flag described below.
   - `check-uncommitted.sh` (**Stop**) shows the user a warning when Claude finishes
     with uncommitted changes, naming the repo and counting modified versus
     untracked: once per repo per session, and again once a reply has ended with
-    the repo clean. It keeps its markers in `~/.local/state/claude-check-uncommitted/`.
-    Never blocks.
+    the repo clean. It keeps its markers in `~/.local/state/claude-check-uncommitted/`
+    (under `$XDG_STATE_HOME` instead, when that is set). Never blocks.
   - `check-gitleaks.sh` (**SessionStart**) says at the start of each session
     (a resumed one included) that `gitleaks` is missing and the two scanners
     above are therefore skipping every write, with the install command. It prints nothing when gitleaks is
