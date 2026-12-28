@@ -124,7 +124,7 @@ claude --resume     # reload the conversation (--continue = most recent)
 ```
 
 The picker lists projects most-recently-active first. To list alphabetically,
-add `export PROJ_SORT=alpha` to `~/.zshrc.local` (default is `recent`).
+add `export PROJ_SORT=alpha` to `~/.claude-proj.local.zsh` (default is `recent`).
 
 **Everyday commands** (tmux prefix is `Ctrl-b`):
 

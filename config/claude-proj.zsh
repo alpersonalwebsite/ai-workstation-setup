@@ -143,6 +143,8 @@ claude-extension() {
 
 # Your own launchers and settings go in ~/.claude-proj.local.zsh: setup.sh
 # replaces this file but never touches that one. Loaded last, so it wins.
+# Write launchers as functions: an alias named like a function above makes
+# sourcing this file again in the same shell a parse error.
 if [[ -f ~/.claude-proj.local.zsh ]]; then
   source ~/.claude-proj.local.zsh
 fi

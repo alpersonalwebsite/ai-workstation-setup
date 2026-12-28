@@ -732,7 +732,9 @@ does, and the wrapper needs a different approach.
 
    Put any other wrapper you add in `~/.claude-proj.local.zsh`, which
    `~/.claude-proj.zsh` loads last and `setup.sh` never touches, and set
-   `CLAUDE_LAUNCHER` in it. If you forget, the script
+   `CLAUDE_LAUNCHER` in it. Write it as a function, as above, not an alias. This
+   repo does not carry that file, so back it up yourself: a new machine will not
+   have it. If you forget the label, the script
    falls back to deriving the label from `CLAUDE_CONFIG_DIR`, which a
    second-account wrapper sets anyway: `$HOME/.claude-extension` gives
    `claude-extension`, and unset or `$HOME/.claude` gives `claude`. The fallback
