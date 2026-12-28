@@ -36,7 +36,9 @@ if [[ -z "$STATUS" ]]; then
   [[ -n "$MARKER" ]] && rm -f "$MARKER"
   exit 0
 fi
-if [[ -n "$MARKER" && -f "$MARKER" ]]; then
+# Trusted only in a folder it can write to: elsewhere a clean stop could not have
+# removed the marker, and a stale one would hide every later warning.
+if [[ -n "$MARKER" && -f "$MARKER" && -w "$STATE_DIR" ]]; then
   touch "$MARKER" 2>/dev/null  # still in use, so the cleanup below spares it
   exit 0
 fi
