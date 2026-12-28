@@ -689,29 +689,20 @@ does, and the wrapper needs a different approach.
 
    Since Claude Code 2.1.339 (its changelog), resuming a session the other
    account started stops at a "This session belongs to another account" dialog.
-   To resume across accounts without it, add this to your shell startup file,
-   then open a new terminal and restart any running session:
-   ```bash
-   export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
-   ```
-   The variable comes from the same changelog entry. It is not set by
-   `setup.sh`, because the dialog is also the warning that the resuming account's
-   organization may be able to read the whole conversation.
+   It is also the warning that the resuming account's organization may be able to
+   read the whole conversation, so `setup.sh` leaves it on. **Keep it on for any
+   account in a different organization from the sessions it can see.**
 
-   The export turns the dialog off for every account started from that shell. If
-   any of your accounts belongs to a different organization, do not export it.
-   Set it only in the wrapper (step 4) of an account that should skip the dialog,
-   and every other launcher keeps it:
-   ```bash
-   claude-extension() {
-     CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 \
-     CLAUDE_LAUNCHER=claude-extension \
-     CLAUDE_CONFIG_DIR="$HOME/.claude-extension" claude "$@"
-   }
-   ```
-   That wrapper then resumes any shared session without the warning, including
-   one started under the other organization, so leave the variable out of it too
-   if that is the case you want to be warned about.
+   When both accounts belong to the same organization, the variable from that
+   changelog entry, `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, turns the dialog off:
+   - **For one account:** add `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 \` as the
+     first line inside its wrapper from step 4. Edit `config/claude-proj.zsh` in
+     this repo and rerun `setup.sh`; an edit to the installed
+     `~/.claude-proj.zsh` alone is replaced on the next run.
+   - **For every account:** put `export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` in
+     your shell startup file. It reaches every launcher started from that shell.
+
+   Either way, open a new terminal and restart any running session to pick it up.
 4. **Use the shell wrapper.** `config/claude-proj.zsh` already ships a
    `claude-extension` function alongside `proj` and `initclaude`, so `setup.sh`
    installs it for you:
