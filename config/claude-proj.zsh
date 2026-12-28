@@ -145,6 +145,6 @@ claude-extension() {
 # replaces this file but never touches that one. Loaded last, so it wins.
 # Write launchers as functions: an alias named like a function above makes
 # sourcing this file again in the same shell a parse error.
-if [[ -f ~/.claude-proj.local.zsh ]]; then
-  source ~/.claude-proj.local.zsh
+if [[ -f "$HOME/.claude-proj.local.zsh" ]]; then
+  source "$HOME/.claude-proj.local.zsh"
 fi
