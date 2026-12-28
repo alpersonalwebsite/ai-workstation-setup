@@ -686,6 +686,23 @@ does, and the wrapper needs a different approach.
    logins. Across a **work** seat and a **personal** one that leaks each org's
    context into the other; in that case skip this step and let the second account
    keep its own history.
+
+   Since Claude Code 2.1.339 (its changelog), resuming a session the other
+   account started stops at a "This session belongs to another account" dialog.
+   It is also the warning that the resuming account's organization may be able to
+   read the whole conversation, so `setup.sh` leaves it on. **Keep it on for any
+   account in a different organization from the sessions it can see.**
+
+   When both accounts belong to the same organization, the variable from that
+   changelog entry, `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, turns the dialog off:
+   - **For one account:** add `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 \` as the
+     first line inside its wrapper from step 4. Edit `config/claude-proj.zsh` in
+     this repo and rerun `setup.sh`; an edit to the installed
+     `~/.claude-proj.zsh` alone is replaced on the next run.
+   - **For every account:** put `export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` in
+     your shell startup file. It reaches every launcher started from that shell.
+
+   Either way, open a new terminal and restart any running session to pick it up.
 4. **Use the shell wrapper.** `config/claude-proj.zsh` already ships a
    `claude-extension` function alongside `proj` and `initclaude`, so `setup.sh`
    installs it for you:
