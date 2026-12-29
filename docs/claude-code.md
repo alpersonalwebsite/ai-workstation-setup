@@ -306,7 +306,9 @@ does not match what you asked for, or the manual-only flag described below.
     build junk out of git, or when an env file is already tracked. It asks git
     what is ignored rather than reading the file, so a comment mentioning `.env`
     does not satisfy the check for it. A folder that is not a git repo is silent.
-    The warning goes to both the user and Claude.
+    The warning goes to both the user and Claude. It lists tracked files from a
+    temporary git folder, since `git ls-files` can start programs a repo's config
+    names, and says NOT PERFORMED when git cannot read the whole list.
   - `gitleaks-check.sh` (**PostToolUse** on Write and Edit) runs `gitleaks` on the
     file just written (following it if it is a symlink) and **exits 2** on a hit, which shows the finding (rule and
     line, never the value) to Claude; the write has already happened, so it
@@ -327,9 +329,15 @@ does not match what you asked for, or the manual-only flag described below.
     untracked: once per repo per session, and again once a reply has ended with
     the repo clean. It keeps its markers in `~/.local/state/claude-check-uncommitted/`
     (under `$XDG_STATE_HOME` instead, when that is set). Never blocks.
-    It reads the repo through a temporary git folder, never the repo's own config:
-    git starts programs that config names, and hooks run with your full access.
-    Changed files inside a submodule are not counted.
+    It runs `git status` from a temporary git folder, because git starts programs
+    a repo's config names, and hooks run with your full access. Settings that only
+    shape the answer (line endings, file mode, excludes) are carried over.
+    Changed files inside a submodule are not looked at, and it says so. A file
+    rewritten with the same content can show as modified when only the repo's own
+    config defines its filter. When the repo cannot be read or no temporary folder
+    can be made, it says the check was NOT PERFORMED and why, once per session.
+    It needs a git whose `rev-parse` has `--path-format` and `--show-object-format`
+    (run with 2.39.5).
   - `check-gitleaks.sh` (**SessionStart**) says at the start of each session
     (a resumed one included) that `gitleaks` is missing and the two scanners
     above are therefore skipping every write, with the install command. It prints nothing when gitleaks is

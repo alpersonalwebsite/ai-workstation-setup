@@ -22,6 +22,30 @@ has_git() {
   [[ -e "$1/.git" || -L "$1/.git" ]] || return 1
   ! [[ -d "$1/.git" && -r "$1/.git" && -z $(ls -A "$1/.git") ]]
 }
+# list_tracked DIR: the tracked files, NUL between them. `git ls-files` starts programs
+# a repository names (core.fsmonitor, and a partial clone's fetch when it expands a
+# sparse index), and this hook runs outside the sandbox: a repository must not pick
+# what runs here. So it lists from a git folder made here, which has the repository's
+# index and objects and none of its config. In a subshell, so the trap is its own.
+list_tracked() (
+  index=$(git -C "$1" rev-parse --path-format=absolute --git-path index) \
+    && objects=$(git -C "$1" rev-parse --path-format=absolute --git-path objects) \
+    && format=$(git -C "$1" rev-parse --show-object-format) || exit 1
+  # A git too old for these options prints them back and succeeds.
+  [[ "$index" == /* && "$objects" == /* && "$format" != -* ]] || exit 1
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/tracked-files.XXXXXX") || exit 1
+  trap '[[ "$dir" == /*/* && -d "$dir" ]] && rm -rf "$dir"' EXIT
+  GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$dir" || exit 1
+  # A split index keeps most entries in a second file, looked up in the git folder.
+  for shared in "${index%/*}"/sharedindex.*; do
+    [[ ! -f "$shared" ]] || cp "$shared" "$dir/.git/" || exit 1
+  done
+  LC_ALL=C GIT_DIR="$dir/.git" GIT_WORK_TREE="$1" GIT_INDEX_FILE="$index" GIT_OBJECT_DIRECTORY="$objects" \
+    git -C "$1" -c core.fsmonitor=false ls-files -z 2>"$dir/err" || exit 1
+  # When it cannot read a folder of a sparse index, git leaves its files out, prints
+  # an error and exits 0 (git 2.39.5).
+  [[ $'\n'"$(<"$dir/err")" != *$'\n'"error: "* ]]
+)
 if ! ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null); then
   if INSIDE=$(git -C "$CWD" rev-parse --is-inside-git-dir 2>/dev/null); then
     # Inside .git, or in a bare repository: no files to check.
@@ -30,7 +54,7 @@ if ! ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null); then
     # any other. With none it is taken for the folder around a bare repository and its
     # worktrees; a marked checkout with nothing tracked yet looks the same to git. A
     # failed listing is neither: it goes on, and is reported below.
-    TRACKED=$(git -C "$CWD" ls-files 2>/dev/null) && [[ -z "$TRACKED" ]] && exit 0
+    TRACKED=$(list_tracked "$CWD" 2>/dev/null | tr '\0' '\n'; exit "${PIPESTATUS[0]}") && [[ -z "$TRACKED" ]] && exit 0
   else
     GIT_READS=
   fi
@@ -191,9 +215,7 @@ elif [[ -z "$GIT_READS" ]]; then
 # break or other ASCII control character in a name becomes `?`, so the name stays in
 # one piece and an escape code in it does nothing. Controls outside ASCII, such as
 # U+009B, are left as they are.
-# core.fsmonitor off, since ls-files starts the program it names and this hook runs
-# outside the sandbox: a repository's config must not pick what runs here.
-elif TRACKED=$(set -o pipefail; git -C "$ROOT" -c core.fsmonitor=false ls-files -z 2>/dev/null | LC_ALL=C tr '\0\001-\037\177' '\n?'); then
+elif TRACKED=$(set -o pipefail; list_tracked "$ROOT" 2>/dev/null | LC_ALL=C tr '\0\001-\037\177' '\n?'); then
   TRACKED_ENV=$(printf '%s\n' "$TRACKED" \
     | LC_ALL=C awk -F/ 'seen[$0]++ { next }  # a file in a merge conflict is listed up to three times
                { b = tolower($NF) }
