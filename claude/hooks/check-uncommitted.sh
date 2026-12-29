@@ -6,10 +6,10 @@
 # In a repo with submodules it says they are not checked, never plain silence.
 #
 # ONCE PER REPO PER SESSION. Stop fires after every reply, so the same line would
-# otherwise follow each one while work is under way. A marker file records that
-# what this session was told about this repo; finding the repo clean removes it, so the
-# next uncommitted work is reported again (a commit and new edits within one reply
-# leave no clean stop, so they are not). With no usable session id, or nowhere to
+# otherwise follow each one while work is under way. A marker file per kind of message
+# records what this session was told about this repo; finding the repo clean removes
+# those for changes and for a failed check, so the next one is reported again (a
+# commit and new edits within one reply leave no clean stop, so they are not). With no usable session id, or nowhere to
 # write the marker, it warns every time rather than never.
 
 INPUT=$(cat)
@@ -36,10 +36,9 @@ REPO_NAME=$(basename "$REPO_ROOT")
 # can point at another config.
 #
 # What that costs: files changed inside a submodule are not looked at, and the
-# message says so; `ignore = all` in .gitmodules is not honored; and a file rewritten
-# with the same content shows as modified when only the repository's own config
-# defines its filter.
-SETTINGS='^(core\.(autocrlf|eol|filemode|ignorecase|symlinks|precomposeunicode|trustctime|checkstat|excludesfile)|status\.(showuntrackedfiles|renames))$'
+# message says so; and a filter set only for this repository is not run, so a file
+# rewritten with the same content can show as modified, which the message says too.
+SETTINGS='^(core\.(autocrlf|eol|filemode|ignorecase|symlinks|precomposeunicode|trustctime|checkstat|excludesfile|attributesfile|sparsecheckout)|sparse\.expectfilesoutsideofpatterns|status\.(showuntrackedfiles|renames|renamelimit)|diff\.(renames|renamelimit))$'
 
 WORKDIR=
 # shellcheck disable=SC2317,SC2329 # called by the trap below
@@ -74,9 +73,10 @@ prepare() {
     [[ ! -f "$from" ]] || cp "$from" "$WORKDIR/.git/info/$file" || return 1
   done
   # Read where the repository is, so a global includeIf for its folder still counts.
-  # Each entry is the key, a line break and the value; the last of a key wins.
+  # Each entry is the key, a line break and the value; the last of a key wins. A key
+  # written with no value has no line break, and means true.
   while IFS= read -r -d '' setting; do
-    [[ "$setting" == *$'\n'* ]] || continue
+    [[ "$setting" == *$'\n'* ]] || setting+=$'\n'true
     git config --file "$WORKDIR/.git/config" --replace-all "${setting%%$'\n'*}" "${setting#*$'\n'}" || return 1
   done < <(git -C "$REPO_ROOT" config -z --get-regexp "$SETTINGS")
   # A split index keeps most entries in a second file, looked up in the git folder.
@@ -85,26 +85,54 @@ prepare() {
   done
 }
 
+# ignore-submodules=dirty: a submodule at another commit is reported, but git does not
+# run status inside it, which would read that repository's config.
+private_status() { private_git status --porcelain --ignore-submodules=dirty "$@" 2>"$WORKDIR/err"; }
+
+# ignored_submodule PATH: the repository asks git not to report this submodule moving
+# (`ignore = all`), which the option above overrides.
+ignored_submodule() {
+  local entry ignore name='' modules="$REPO_ROOT/.gitmodules"
+  [[ -f "$modules" && ! -L "$modules" ]] || return 1
+  while IFS= read -r -d '' entry; do
+    [[ "${entry#*$'\n'}" != "$1" ]] || name=${entry%%$'\n'*}
+  done < <(git config --file "$modules" -z --get-regexp '^submodule\..*\.path$' 2>/dev/null)
+  [[ -n "$name" ]] || return 1
+  name=${name%.path}
+  ignore=$(git -C "$REPO_ROOT" config --get "$name.ignore" || git config --file "$modules" --get "$name.ignore")
+  [[ "$ignore" == all ]]
+}
+# Leaves a submodule's staged move in, as git does whatever `ignore` says.
+drop_ignored_submodules() {
+  local line
+  while IFS= read -r line; do
+    if [[ "$line" == " M "* && $'\n'"$SUBMODULES"$'\n' == *$'\t'"${line:3}"$'\n'* ]] \
+      && ignored_submodule "${line:3}"; then continue; fi
+    printf '%s\n' "$line"
+  done <<<"$STATUS"
+}
+
+FILTERS='^filter\..*\.(clean|process)$'
 PROBLEM='' STATUS='' SUBMODULES=''
 if ! WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/check-uncommitted.XXXXXX" 2>/dev/null); then
   PROBLEM="no temporary folder"
 elif ! prepare 2>"$WORKDIR/err"; then
   PROBLEM="could not read the repository"
-# ignore-submodules=dirty: a submodule at another commit is reported, but git does not
-# run status inside it, which would read that repository's config.
-elif ! STATUS=$(private_git status --porcelain --ignore-submodules=dirty 2>"$WORKDIR/err"); then
+# Again without renames: in a partial clone, comparing for one can need a file that was
+# never fetched. The rename then counts as two changes.
+elif ! STATUS=$(private_status) && ! STATUS=$(private_status --no-renames); then
   PROBLEM="git status failed"
-elif ! STAGED=$(private_git ls-files -s 2>"$WORKDIR/err"); then
+elif ! SUBMODULES=$(private_git ls-files -s 2>"$WORKDIR/err" | grep '^160000 '; exit "${PIPESTATUS[0]}"); then
   PROBLEM="git ls-files failed"
-elif [[ $'\n'"$STAGED" == *$'\n'"160000 "* ]]; then
-  SUBMODULES=1
+elif [[ -n "$STATUS" && -n "$SUBMODULES" ]]; then
+  STATUS=$(drop_ignored_submodules)
 fi
 if [[ -n "$PROBLEM" && -s "$WORKDIR/err" ]]; then
   IFS= read -r REASON < "$WORKDIR/err"
   PROBLEM="$PROBLEM: ${REASON:0:200}"
 fi
 
-# What there is to say, and its kind: one kind shown must not silence another.
+# What there is to say, and its kind.
 if [[ -n "$PROBLEM" ]]; then
   KIND=problem
   MESSAGE="uncommitted-changes check NOT PERFORMED in $REPO_NAME ($PROBLEM)"
@@ -121,12 +149,17 @@ elif [[ -n "$STATUS" ]]; then
   JOINED=$(printf "%s, " "${PARTS[@]}")
   JOINED=${JOINED%, }
   MESSAGE="UNCOMMITTED CHANGES in $REPO_NAME: $JOINED${SUBMODULES:+ (files inside submodules not checked)}"
+  if [[ $TRACKED -gt 0 && "$(git -C "$REPO_ROOT" config --get-regexp "$FILTERS")" != "$(private_git config --get-regexp "$FILTERS")" ]]; then
+    MESSAGE+=" (this repository's own filters were not run, so some may be unchanged)"
+  fi
 elif [[ -n "$SUBMODULES" ]]; then
   KIND=submodules
   MESSAGE="no uncommitted changes in $REPO_NAME outside its submodules, which are not checked"
 else
   KIND=
 fi
+# The folder's name is in it, and an escape code there must not reach a terminal.
+MESSAGE=${MESSAGE//[[:cntrl:]]/?}
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/claude-check-uncommitted"
 MARKER=
@@ -134,13 +167,15 @@ if [[ "$SESSION" =~ ^[A-Za-z0-9_-]+$ ]]; then
   MARKER="$STATE_DIR/$SESSION.$(printf '%s' "$REPO_ROOT" | cksum | tr ' ' '-')"
 fi
 
-if [[ -z "$KIND" ]]; then
-  [[ -n "$MARKER" ]] && rm -f "$MARKER"
-  exit 0
+if [[ -n "$MARKER" && ( -z "$KIND" || "$KIND" == submodules ) ]]; then
+  rm -f "$MARKER.changes" "$MARKER.problem"
 fi
+[[ -n "$KIND" ]] || exit 0
+# One marker per kind: one kind shown must not silence another.
+MARKER=${MARKER:+$MARKER.$KIND}
 # Trusted only in a folder it can write to: elsewhere a clean stop could not have
 # removed the marker, and a stale one would hide every later warning.
-if [[ -n "$MARKER" && -f "$MARKER" && -w "$STATE_DIR" && "$(cat "$MARKER" 2>/dev/null)" == "$KIND" ]]; then
+if [[ -n "$MARKER" && -f "$MARKER" && -w "$STATE_DIR" ]]; then
   touch "$MARKER" 2>/dev/null  # still in use, so the cleanup below spares it
   exit 0
 fi
@@ -152,7 +187,7 @@ jq -nc --arg m "$MESSAGE" '{systemMessage:$m}' || exit 0
 
 # Only once the message is out, so one that failed is tried again at the next stop.
 if [[ -n "$MARKER" ]] && mkdir -p "$STATE_DIR" 2>/dev/null; then
-  printf '%s\n' "$KIND" 2>/dev/null > "$MARKER"
+  : 2>/dev/null > "$MARKER"
   # Sessions end without telling this hook, so old markers are cleared here.
   find "$STATE_DIR" -type f -mtime +7 -delete 2>/dev/null
 fi
