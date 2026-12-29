@@ -327,6 +327,9 @@ does not match what you asked for, or the manual-only flag described below.
     untracked: once per repo per session, and again once a reply has ended with
     the repo clean. It keeps its markers in `~/.local/state/claude-check-uncommitted/`
     (under `$XDG_STATE_HOME` instead, when that is set). Never blocks.
+    It reads the repo through a temporary git folder, never the repo's own config:
+    git starts programs that config names, and hooks run with your full access.
+    Changed files inside a submodule are not counted.
   - `check-gitleaks.sh` (**SessionStart**) says at the start of each session
     (a resumed one included) that `gitleaks` is missing and the two scanners
     above are therefore skipping every write, with the install command. It prints nothing when gitleaks is

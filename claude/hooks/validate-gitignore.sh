@@ -191,7 +191,9 @@ elif [[ -z "$GIT_READS" ]]; then
 # break or other ASCII control character in a name becomes `?`, so the name stays in
 # one piece and an escape code in it does nothing. Controls outside ASCII, such as
 # U+009B, are left as they are.
-elif TRACKED=$(set -o pipefail; git -C "$ROOT" ls-files -z 2>/dev/null | LC_ALL=C tr '\0\001-\037\177' '\n?'); then
+# core.fsmonitor off, since ls-files starts the program it names and this hook runs
+# outside the sandbox: a repository's config must not pick what runs here.
+elif TRACKED=$(set -o pipefail; git -C "$ROOT" -c core.fsmonitor=false ls-files -z 2>/dev/null | LC_ALL=C tr '\0\001-\037\177' '\n?'); then
   TRACKED_ENV=$(printf '%s\n' "$TRACKED" \
     | LC_ALL=C awk -F/ 'seen[$0]++ { next }  # a file in a merge conflict is listed up to three times
                { b = tolower($NF) }
