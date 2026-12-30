@@ -116,7 +116,7 @@ private_status() {
 modules_config() {
   local modules="$REPO_ROOT/.gitmodules" copy
   if [[ -n $(private_git ls-files -u -- ':(top,literal).gitmodules') ]]; then return 1
-  elif [[ -e "$modules" ]]; then git config --file "$modules" "$@"
+  elif [[ -e "$modules" || -L "$modules" ]]; then git config --file "$modules" "$@"
   else
     for copy in :.gitmodules HEAD:.gitmodules; do
       private_git rev-parse --verify -q "$copy" >/dev/null || continue
