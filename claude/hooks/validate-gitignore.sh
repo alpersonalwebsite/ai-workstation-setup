@@ -28,8 +28,8 @@ has_git() {
 # what runs here. So it lists from a git folder made here, which has the repository's
 # index and objects and none of its config. In a subshell, so the trap is its own.
 # Exits 2 when this git is too old, 3 when it cannot make a folder, 4 when the list may
-# have gaps, 1 for anything else. The same folder as check-uncommitted.sh makes: a fix to
-# how one is made is likely due in the other.
+# have gaps, 1 for anything else. check-uncommitted.sh makes a similar folder, so a fix to
+# this one may be due there too.
 list_tracked() (
   index=$(git -C "$1" rev-parse --path-format=absolute --git-path index) \
     && objects=$(git -C "$1" rev-parse --path-format=absolute --git-path objects) \

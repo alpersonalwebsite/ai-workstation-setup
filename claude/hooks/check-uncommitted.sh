@@ -64,7 +64,9 @@ make_workdir() {
   # Compared as folders, not names: a volume can ignore letter case.
   while [[ -n "$above" ]]; do
     if [[ "$above" -ef "$REPO_ROOT" ]]; then
-      parent=$(repo_path --git-dir) || return 1
+      above=$(repo_path --git-dir) || return 1
+      # Not a path from a git that is too old, which prepare reports.
+      [[ "$above" != /* ]] || parent=$above
       break
     fi
     above=${above%/*}
@@ -109,12 +111,20 @@ private_status() {
   private_git status --porcelain -z --ignore-submodules=dirty "$@" >"$WORKDIR/status" 2>"$WORKDIR/err"
 }
 
-# Reads .gitmodules from the index when the file is not there, as git does.
+# Reads .gitmodules where git 2.39.5 does: not at all in a merge conflict, else the file,
+# or without one the index's copy, or the last commit's.
 modules_config() {
-  local modules="$REPO_ROOT/.gitmodules"
-  if [[ -L "$modules" ]]; then return 1
+  local modules="$REPO_ROOT/.gitmodules" copy
+  if [[ -n $(private_git ls-files -u -- ':(top,literal).gitmodules') ]]; then return 1
   elif [[ -e "$modules" ]]; then git config --file "$modules" "$@"
-  else private_git config --blob :.gitmodules "$@"; fi 2>/dev/null
+  else
+    for copy in :.gitmodules HEAD:.gitmodules; do
+      private_git rev-parse --verify -q "$copy" >/dev/null || continue
+      private_git config --blob "$copy" "$@"
+      return
+    done
+    return 1
+  fi 2>/dev/null
 }
 
 # ignored_submodule PATH: PATH is a submodule whose changes git would not report here
