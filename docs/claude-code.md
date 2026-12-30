@@ -312,7 +312,7 @@ does not match what you asked for, or the manual-only flag described below.
     `~/.local/state/claude-validate-gitignore/`, never in `TMPDIR`. It says NOT PERFORMED,
     with the reason, when it cannot write there or cannot get the list, and
     INCOMPLETE when git could read only part of it. It needs a git whose `rev-parse` has `--path-format` and
-    `--show-object-format` (2.31 or later, going by git's own
+    `--show-object-format` (2.31 or later, going by git's release notes and own
     source; run with 2.39.5 only).
   - `gitleaks-check.sh` (**PostToolUse** on Write and Edit) runs `gitleaks` on the
     file just written (following it if it is a symlink) and **exits 2** on a hit, which shows the finding (rule and
@@ -344,23 +344,23 @@ does not match what you asked for, or the manual-only flag described below.
     names `~/.local/state/claude-check-uncommitted` and `~/.local/state/claude-validate-gitignore`.
     A project's settings can set the session's environment, so the hook sets its own `PATH`
     and drops the variables that pick a git repo. It keeps `HOME`.
-    Filters from a config that `GIT_CONFIG_GLOBAL` names, or one under `$XDG_CONFIG_HOME`,
-    are not run, though an ignore file it names still counts, so it can hide untracked
-    files. The filters in `~/.gitconfig` and `~/.config/git/config` do run, when
-    the session's git reads those files, on that `PATH` and without the session's
-    other variables, so one that needs more can fail; when a tracked file has one, the
-    message says the result may be off. One set as `required` that cannot run makes the
-    check NOT PERFORMED. Settings that only
+    A filter runs only when the system config, `~/.config/git/config` or `~/.gitconfig`
+    sets it to the same command as the session's git has, on that `PATH` and without the
+    session's other variables, so one that needs more can fail; when a tracked file has
+    one, the message says the result may be off. One set as `required` that cannot run
+    makes the check NOT PERFORMED. An ignore file named in another config still counts,
+    so a project's settings can hide untracked files that way. Settings that only
     shape the answer (line endings, file mode, excludes, sparse checkout) are
     carried over. Changed files inside a submodule are not looked at, and it says
-    so. A filter set only for that repo is not run either, so a file can show as modified
-    that is not, or the other way round; the message says that too. A clean repo
-    with submodules or filters gets one line per session saying what was not
+    so. A filter set only for that repo or by the session is not run either, so a file
+    that goes through it can show as modified when it is not, or the other way round; the
+    message says that too. A clean repo with submodules, or with files a filter handles, gets one line per session saying what was not
     checked. When the repo cannot be read, it says the check was NOT PERFORMED and
     why, and again only after a stop where the check worked. When that folder cannot
     be written, it says so at every stop, since the markers go there too.
     It needs a git whose `rev-parse` has `--path-format` and `--show-object-format`
-    (2.31 or later, going by git's own source; run with 2.39.5 only).
+    (2.31 or later) and which knows `GIT_CONFIG_GLOBAL` (2.32 or later, both by git's
+    release notes; run with 2.39.5 only).
   - `check-gitleaks.sh` (**SessionStart**) says at the start of each session
     (a resumed one included) that `gitleaks` is missing and the two scanners
     above are therefore skipping every write, with the install command. It prints nothing when gitleaks is

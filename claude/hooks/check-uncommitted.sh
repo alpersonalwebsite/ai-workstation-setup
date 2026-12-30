@@ -56,15 +56,16 @@ export LC_ALL=C
 # show as modified that is not, or the other way round, which the message says too.
 #
 # The git that does this gets an environment of its own as well, since a project's
-# settings can set this session's. It reads ~/.gitconfig and ~/.config/git/config, and each
-# only when the session's git does: a filter from another file that GIT_CONFIG_GLOBAL or
-# XDG_CONFIG_HOME leads to is not run, as if the repository had set it, while the settings
-# below count from there too.
+# settings can set this session's. And it reads no config but its own, which gets what the
+# session's git has: the settings below, wherever they are set, and the filters that the
+# user's own config files set to the same command. Any other filter is not run.
 # HOME is still the session's; settings entries that start hooks by ~ follow it as well.
 # The user's own filters do run, but on the PATH above and without the session's other
 # variables, so one that needs those can fail. Which ones do cannot be told from here, so the
 # message says so whenever a tracked file has such a filter, git-lfs included.
 SETTINGS='^(core\.(autocrlf|eol|filemode|ignorecase|symlinks|precomposeunicode|trustctime|checkstat|excludesfile|attributesfile|sparsecheckout|usereplacerefs)|sparse\.expectfilesoutsideofpatterns|status\.(showuntrackedfiles|renames|renamelimit)|diff\.(renames|renamelimit))$'
+
+FILTERS_SET='^filter\..*\.(clean|process|required)$'
 
 # Holds the markers and the git folder. Not in TMPDIR or XDG_STATE_HOME, not even when it
 # cannot be written: a session can point those where sandboxed commands write. One still
@@ -80,23 +81,11 @@ cleanup() {
 trap cleanup EXIT
 
 repo_path() { git -C "$REPO_ROOT" rev-parse --path-format=absolute "$@"; }
-# The config files the session's git leaves out are left out here too. The names passed on
-# are the user's own, never the session's.
-CONFIGS=(${GIT_CONFIG_NOSYSTEM:+GIT_CONFIG_NOSYSTEM=1} ${GIT_CONFIG_SYSTEM+GIT_CONFIG_NOSYSTEM=1})
-if [[ -n "${GIT_CONFIG_GLOBAL+set}" ]]; then
-  OWN=/dev/null
-  for FILE in "$HOME/.gitconfig" "$HOME/.config/git/config"; do
-    [[ ! "$GIT_CONFIG_GLOBAL" -ef "$FILE" ]] || OWN=$FILE
-  done
-  CONFIGS+=("GIT_CONFIG_GLOBAL=$OWN")
-elif [[ -n "${XDG_CONFIG_HOME:-}" && ! "$XDG_CONFIG_HOME" -ef "$HOME/.config" ]]; then
-  CONFIGS+=(XDG_CONFIG_HOME=/dev/null)
-fi
 clean_env() {
-  /usr/bin/env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" "${CONFIGS[@]}" "$@"
+  /usr/bin/env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" "$@"
 }
 private_git() {
-  clean_env GIT_OPTIONAL_LOCKS=0 GIT_DIR="$WORKDIR/.git" GIT_WORK_TREE="$REPO_ROOT" GIT_INDEX_FILE="$INDEX" \
+  clean_env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_DIR="$WORKDIR/.git" GIT_WORK_TREE="$REPO_ROOT" GIT_INDEX_FILE="$INDEX" \
     GIT_OBJECT_DIRECTORY="$OBJECTS" git -C "$REPO_ROOT" -c core.fsmonitor=false "$@"
 }
 
@@ -121,6 +110,27 @@ skip_own_folder() {
     inside="/${above##*/}$inside"
     above=${above%/*}
   done
+}
+
+# Gives the git folder the filters that both the user's own config files and the session's
+# git set, to the same command. The user's are read file by file, so none that the repository
+# or the session names is, but where the repository is, for an includeIf for its folder. Sets
+# SET, the session's, and RUN, the ones copied.
+copy_filters() {
+  local entry name line value file
+  SET=$(filters git -C "$REPO_ROOT")
+  while IFS= read -r -d '' entry; do
+    name=${entry%%$'\n'*} value=${entry#*$'\n'}
+    [[ "$entry" == *$'\n'* ]] || value=true
+    printf -v line '%q\t%q' "$name" "${entry#"$name"}"
+    [[ $'\n'"$SET"$'\n' == *$'\n'"$line"$'\n'* ]] || continue
+    RUN+=$line$'\n'
+    # Git calls in the filter read the user's config, which this git is told to leave out.
+    [[ "$name" == *.required || -z "$value" ]] || value="unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL; $value"
+    git config --file "$WORKDIR/.git/config" --replace-all "$name" "$value" || return 1
+  done < <(for file in --system --file="$HOME/.config/git/config" --file="$HOME/.gitconfig"; do
+    clean_env git -C "$REPO_ROOT" config "$file" --includes -z --get-regexp "$FILTERS_SET"
+  done)
 }
 
 prepare() {
@@ -164,6 +174,7 @@ prepare() {
         || git config --file "$WORKDIR/.git/config" "core.${setting%:*}" "$XDG_CONFIG_HOME/git/${setting#*:}" || return 1
     done
   fi
+  copy_filters || return 1
   # A split index keeps most entries in a second file, looked up in the git folder. Old
   # ones stay behind, so one that cannot be copied may not matter: git fails if it does.
   for shared in "${INDEX%/*}"/sharedindex.*; do
@@ -237,25 +248,26 @@ count_changes() {
   done < "$WORKDIR/status"
 }
 
-# Whether a tracked file goes through one of the filters the status runs. No git call per
-# name: a repository can name thousands that are not set up.
-uses_filter() {
-  grep -qxFf <(private_git config --name-only --get-regexp '^filter\..*\.(clean|process)$' \
-      | sed 's/^filter\.//; s/\.[a-z]*$//') \
-    <(private_git ls-files -z | private_git check-attr -z --stdin filter 2>/dev/null \
-      | tr '\n\0' '\0\n' | awk 'NR % 3 == 0 && !/^(unspecified|unset|set)$/')
+# The filters that tracked files go through, as filters() writes their names. No git call
+# per name: a repository can name thousands that are not set up.
+used_filters() {
+  private_git ls-files -z | private_git check-attr -z --stdin filter 2>/dev/null \
+    | tr '\n\0' '\0\n' | awk 'NR % 3 == 0 && !/^(unspecified|unset|set)$/' | sort -u \
+    | while IFS= read -r name; do printf '%q\n' "filter.$name.clean" "filter.$name.process"; done
 }
+# uses LIST: a tracked file goes through one of the filters in LIST.
+uses() { [[ -n "$1" && -n "$USED" ]] && grep -qxFf <(cut -f1 <<<"$1") <<<"$USED"; }
 
 # The filters a git would run, given how to call it: the last value of each key, since
 # one set globally and again for the repository is listed twice. Quoted, to be one to a line.
 filters() {
   local entry key
-  "$@" config -z --get-regexp '^filter\..*\.(clean|process)$' \
+  "$@" config -z --get-regexp "$FILTERS_SET" \
     | while IFS= read -r -d '' entry; do key=${entry%%$'\n'*}; printf '%q\t%q\n' "$key" "${entry#"$key"}"; done \
     | awk -F '\t' '{ last[$1] = $0 } END { for (key in last) print last[key] }' | sort
 }
 
-PROBLEM='' SUBMODULES='' FILTERS='' SKIP=() TRACKED=0 UNTRACKED=0
+PROBLEM='' SUBMODULES='' FILTERS='' SET='' RUN='' MISSING='' USED='' SKIP=() TRACKED=0 UNTRACKED=0
 if ! WORKDIR=$(make_workdir 2>/dev/null); then
   PROBLEM="could not make a folder in ~/.local/state/claude-check-uncommitted"
 elif skip_own_folder; ! prepare 2>"$WORKDIR/err"; then
@@ -268,11 +280,12 @@ elif ! SUBMODULES=$(submodules); then
   PROBLEM="git ls-files failed"
 else
   count_changes
-  RUN=$(filters private_git)
-  # One the session's git would run and this one did not, or ran as another command.
-  if [[ -n $(comm -23 <(filters git -C "$REPO_ROOT") <(printf '%s\n' "$RUN")) ]]; then
+  # The ones the session's git would run and this one did not, or ran as another command.
+  MISSING=$(comm -23 <(printf '%s\n' "$SET") <(sort <<<"$RUN") | grep -v $'^[^\t]*\\.required\t')
+  [[ -z "$MISSING$RUN" ]] || USED=$(used_filters)
+  if uses "$MISSING"; then
     FILTERS="filters this repository or session sets were not run"
-  elif [[ -n "$RUN" ]] && uses_filter; then
+  elif uses "$RUN"; then
     FILTERS="filters here run without this session's PATH and environment"
   fi
 fi

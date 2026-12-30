@@ -49,7 +49,8 @@ list_tracked() (
   # The folder of a run that was killed.
   find "$parent" -mindepth 1 -maxdepth 1 -type d -name 'tracked-files.*' -mtime +7 -exec rm -rf {} +
   unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
-  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  # Git before 2.32 does not know GIT_CONFIG_GLOBAL, so it finds no other file either.
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null HOME="$dir" XDG_CONFIG_HOME="$dir"
   GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$dir" || exit 1
   # A split index keeps most entries in a second file, looked up in the git folder. Old
   # ones stay behind, so one that cannot be copied may not matter: git fails if it does.
