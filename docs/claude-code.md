@@ -360,7 +360,7 @@ does not match what you asked for, or the manual-only flag described below.
     be written, it says so at every stop, since the markers go there too.
     It needs a git whose `rev-parse` has `--path-format` and `--show-object-format`
     (2.31 or later) and which knows `GIT_CONFIG_GLOBAL` (2.32 or later, both by git's
-    release notes; run with 2.39.5 only).
+    release notes; run with 2.39.5 only); with an older one it says NOT PERFORMED.
   - `check-gitleaks.sh` (**SessionStart**) says at the start of each session
     (a resumed one included) that `gitleaks` is missing and the two scanners
     above are therefore skipping every write, with the install command. It prints nothing when gitleaks is

@@ -113,24 +113,35 @@ skip_own_folder() {
 }
 
 # Gives the git folder the filters that both the user's own config files and the session's
-# git set, to the same command. The user's are read file by file, so none that the repository
-# or the session names is, but where the repository is, for an includeIf for its folder. Sets
-# SET, the session's, and RUN, the ones copied.
+# git set, to the same command. The user's are the ones git reads, without the session's
+# variables, as system or global: read where the repository is, for an includeIf for its folder
+# or its remote, but none that the repository sets or includes counts as those. Sets
+# SET, the session's, RUN, the ones copied, and MISSING, the commands in SET that were not.
 copy_filters() {
-  local entry name line value file
+  local entry name line value scope command required=()
   SET=$(filters git -C "$REPO_ROOT")
-  while IFS= read -r -d '' entry; do
+  while IFS= read -r -d '' scope && IFS= read -r -d '' entry; do
+    [[ "$scope" == system || "$scope" == global ]] || continue
     name=${entry%%$'\n'*} value=${entry#*$'\n'}
     [[ "$entry" == *$'\n'* ]] || value=true
     printf -v line '%q\t%q' "$name" "${entry#"$name"}"
     [[ $'\n'"$SET"$'\n' == *$'\n'"$line"$'\n'* ]] || continue
     RUN+=$line$'\n'
+    if [[ "$name" == *.required ]]; then required+=("$name" "$value"); continue; fi
     # Git calls in the filter read the user's config, which this git is told to leave out.
-    [[ "$name" == *.required || -z "$value" ]] || value="unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL; $value"
+    [[ -z "$value" ]] || value="unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL; $value"
     git config --file "$WORKDIR/.git/config" --replace-all "$name" "$value" || return 1
-  done < <(for file in --system --file="$HOME/.config/git/config" --file="$HOME/.gitconfig"; do
-    clean_env git -C "$REPO_ROOT" config "$file" --includes -z --get-regexp "$FILTERS_SET"
-  done)
+  done < <(clean_env git -C "$REPO_ROOT" config --show-scope -z --get-regexp "$FILTERS_SET")
+  MISSING=$(comm -23 <(printf '%s\n' "$SET") <(sort <<<"$RUN") | grep -v $'^[^\t]*\\.required\t')
+  # Git fails on a required filter with no command, so one whose command was left out is not.
+  while [[ ${#required[@]} -gt 0 ]]; do
+    name=${required[0]} value=${required[1]} required=("${required[@]:2}")
+    for command in clean process; do
+      printf -v line '%q\t' "${name%.required}.$command"
+      [[ $'\n'"$MISSING" != *$'\n'"$line"* ]] || continue 2
+    done
+    git config --file "$WORKDIR/.git/config" --replace-all "$name" "$value" || return 1
+  done
 }
 
 prepare() {
@@ -143,6 +154,11 @@ prepare() {
     return 1
   fi
   clean_env GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$WORKDIR" || return 1
+  # Git before 2.32 does not know the variable, and would read the user's config.
+  if [[ $(GIT_CONFIG_GLOBAL="$WORKDIR/.git/config" git config --global core.repositoryformatversion) == '' ]]; then
+    echo "this git is too old for GIT_CONFIG_GLOBAL" >&2
+    return 1
+  fi
   # What init found out about the volume this folder is on, which can differ from the
   # repository's settings and git's defaults.
   config=$(grep -viE '^[[:space:]]*(filemode|ignorecase|precomposeunicode|symlinks) = ' "$WORKDIR/.git/config") \
@@ -280,8 +296,6 @@ elif ! SUBMODULES=$(submodules); then
   PROBLEM="git ls-files failed"
 else
   count_changes
-  # The ones the session's git would run and this one did not, or ran as another command.
-  MISSING=$(comm -23 <(printf '%s\n' "$SET") <(sort <<<"$RUN") | grep -v $'^[^\t]*\\.required\t')
   [[ -z "$MISSING$RUN" ]] || USED=$(used_filters)
   if uses "$MISSING"; then
     FILTERS="filters this repository or session sets were not run"
