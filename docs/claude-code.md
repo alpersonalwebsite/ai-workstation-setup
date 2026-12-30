@@ -308,8 +308,8 @@ does not match what you asked for, or the manual-only flag described below.
     does not satisfy the check for it. A folder that is not a git repo is silent.
     The warning goes to both the user and Claude. It lists tracked files from a
     temporary git folder, since `git ls-files` can start programs a repo's config
-    names, and says NOT PERFORMED, with the reason, when it cannot get the whole
-    list. It needs a git whose `rev-parse` has `--path-format` and
+    names. It says NOT PERFORMED, with the reason, when it cannot get the list, and
+    INCOMPLETE when git could read only part of it. It needs a git whose `rev-parse` has `--path-format` and
     `--show-object-format` (run with 2.39.5).
   - `gitleaks-check.sh` (**PostToolUse** on Write and Edit) runs `gitleaks` on the
     file just written (following it if it is a symlink) and **exits 2** on a hit, which shows the finding (rule and
@@ -335,9 +335,10 @@ does not match what you asked for, or the manual-only flag described below.
     a repo's config names, and hooks run with your full access. Settings that only
     shape the answer (line endings, file mode, excludes, sparse checkout) are
     carried over. Changed files inside a submodule are not looked at, and it says
-    so. A filter set only for that repo is not run, so a file rewritten with the
-    same content can show as modified; the message says that too. When the repo cannot be read or no temporary folder
-    can be made, it says the check was NOT PERFORMED and why, once per session until a clean stop.
+    so. A filter set only for that repo is not run, so a file can show as modified
+    that is not, or the other way round; the message says that too. When the repo
+    cannot be read or no temporary folder can be made, it says the check was NOT
+    PERFORMED and why, and again only after a stop where the check worked.
     It needs a git whose `rev-parse` has `--path-format` and `--show-object-format`
     (run with 2.39.5).
   - `check-gitleaks.sh` (**SessionStart**) says at the start of each session

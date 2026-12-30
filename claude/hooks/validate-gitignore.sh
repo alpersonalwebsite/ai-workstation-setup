@@ -27,8 +27,9 @@ has_git() {
 # sparse index), and this hook runs outside the sandbox: a repository must not pick
 # what runs here. So it lists from a git folder made here, which has the repository's
 # index and objects and none of its config. In a subshell, so the trap is its own.
-# Exits 2 when this git is too old, 3 when it cannot make a folder, 4 when the list has
-# gaps, 1 for anything else.
+# Exits 2 when this git is too old, 3 when it cannot make a folder, 4 when the list may
+# have gaps, 1 for anything else. The same folder as check-uncommitted.sh makes: a fix to
+# how one is made is likely due in the other.
 list_tracked() (
   index=$(git -C "$1" rev-parse --path-format=absolute --git-path index) \
     && objects=$(git -C "$1" rev-parse --path-format=absolute --git-path objects) \
@@ -45,10 +46,14 @@ list_tracked() (
   LC_ALL=C GIT_DIR="$dir/.git" GIT_WORK_TREE="$1" GIT_INDEX_FILE="$index" GIT_OBJECT_DIRECTORY="$objects" \
     git -C "$1" -c core.fsmonitor=false ls-files -z 2>"$dir/err" || exit 1
   # When it cannot read a folder of a sparse index, git leaves its files out, prints
-  # an error and exits 0. A file that was never fetched gets an error too, but it is
-  # listed (both git 2.39.5): `invalid object 1` is a file's mode, a folder's is 040000.
-  while IFS= read -r line; do
-    [[ "$line" != "error: "* || "$line" == "error: invalid object 1"* ]] || exit 4
+  # an error and exits 0. Two errors leave the list whole (all git 2.39.5): a file that
+  # was never fetched (mode 1..., a folder's is 040000), and an alternate object folder
+  # that is gone.
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case $line in
+      "error: invalid object 1"*|"error: unable to normalize alternate object path"*) ;;
+      "error: "*) exit 4 ;;
+    esac
   done < "$dir/err"
 )
 if ! ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null); then
@@ -59,7 +64,7 @@ if ! ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null); then
     # any other. With none it is taken for the folder around a bare repository and its
     # worktrees; a marked checkout with nothing tracked yet looks the same to git. A
     # failed listing is neither: it goes on, and is reported below.
-    TRACKED=$(list_tracked "$CWD" 2>/dev/null | tr '\0' '\n'; [[ "${PIPESTATUS[*]}" == "0 0" ]]) && [[ -z "$TRACKED" ]] && exit 0
+    TRACKED=$(list_tracked "$CWD" 2>/dev/null | LC_ALL=C tr '\0' '\n'; [[ "${PIPESTATUS[*]}" == "0 0" ]]) && [[ -z "$TRACKED" ]] && exit 0
   else
     GIT_READS=
   fi
@@ -222,7 +227,7 @@ elif [[ -z "$GIT_READS" ]]; then
 # U+009B, are left as they are.
 elif TRACKED=$(list_tracked "$ROOT" 2>/dev/null | LC_ALL=C tr '\0\001-\037\177' '\n?'
     RCS=("${PIPESTATUS[@]}"); [[ ${RCS[0]} -eq 0 ]] || exit "${RCS[0]}"; exit "${RCS[1]}"); LIST_RC=$?
-  [[ $LIST_RC -eq 0 ]]; then
+  [[ $LIST_RC -eq 0 || $LIST_RC -eq 4 ]]; then
   TRACKED_ENV=$(printf '%s\n' "$TRACKED" \
     | LC_ALL=C awk -F/ 'seen[$0]++ { next }  # a file in a merge conflict is listed up to three times
                { b = tolower($NF) }
@@ -236,13 +241,13 @@ elif TRACKED=$(list_tracked "$ROOT" 2>/dev/null | LC_ALL=C tr '\0\001-\037\177' 
     [[ $MORE -gt 0 ]] && LISTED+="and $MORE more"
     WARNINGS+=("env file(s) already TRACKED, gitignore will not untrack: ${LISTED% }")
   fi
+  # No command to fetch what is missing: it would start the program the config names.
+  [[ $LIST_RC -eq 0 ]] || WARNINGS+=("tracked-file check INCOMPLETE (git could not read part of this repository, such as a folder a partial clone never fetched)")
 else
   # Same rule as above: could not look is not the same as nothing found.
   case $LIST_RC in
     2) WHY="this git is too old for rev-parse --path-format or --show-object-format" ;;
     3) WHY="no temporary folder" ;;
-    # No command to fetch them here: it would start the program the config names.
-    4) WHY="folders missing from this partial clone" ;;
     *) WHY="git ls-files failed" ;;
   esac
   WARNINGS+=("tracked-file check NOT PERFORMED ($WHY)")
