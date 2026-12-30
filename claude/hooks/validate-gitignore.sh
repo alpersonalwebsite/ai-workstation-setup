@@ -52,6 +52,7 @@ list_tracked() (
   while IFS= read -r line || [[ -n "$line" ]]; do
     case $line in
       "error: invalid object 1"*|"error: unable to normalize alternate object path"*) ;;
+      "error: object directory "*" does not exist; check "*) ;;
       "error: "*) exit 4 ;;
     esac
   done < "$dir/err"

@@ -336,9 +336,11 @@ does not match what you asked for, or the manual-only flag described below.
     shape the answer (line endings, file mode, excludes, sparse checkout) are
     carried over. Changed files inside a submodule are not looked at, and it says
     so. A filter set only for that repo is not run, so a file can show as modified
-    that is not, or the other way round; the message says that too. When the repo
-    cannot be read or no temporary folder can be made, it says the check was NOT
-    PERFORMED and why, and again only after a stop where the check worked.
+    that is not, or the other way round; the message says that too. A clean repo
+    with submodules or such a filter gets one line per session saying what was not
+    checked. When the repo cannot be read or no temporary folder can be made, it
+    says the check was NOT PERFORMED and why, and again only after a stop where
+    the check worked.
     It needs a git whose `rev-parse` has `--path-format` and `--show-object-format`
     (run with 2.39.5).
   - `check-gitleaks.sh` (**SessionStart**) says at the start of each session

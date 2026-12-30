@@ -10,8 +10,8 @@
 # otherwise follow each one while work is under way. A marker file per kind of message
 # records what this session was told about this repo; a stop that finds something else
 # removes those for changes and for a failed check, so the next is reported again (a
-# commit and new edits within one reply leave no clean stop, so they are not). With no usable session id, or nowhere to
-# write the marker, it warns every time rather than never.
+# commit and new edits within one reply leave no clean stop, so they are not). With no
+# usable session id, or nowhere to write the marker, it warns every time rather than never.
 
 INPUT=$(cat)
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
@@ -55,6 +55,23 @@ private_git() {
     GIT_OBJECT_DIRECTORY="$OBJECTS" git -C "$REPO_ROOT" -c core.fsmonitor=false "$@"
 }
 
+# With TMPDIR inside the repository, a folder there would count as a change to it, so
+# it goes in the git folder, which status never looks in.
+make_workdir() {
+  local above parent
+  parent=$(cd -P "${TMPDIR:-/tmp}" && pwd) || return 1
+  above=$parent
+  # Compared as folders, not names: a volume can ignore letter case.
+  while [[ -n "$above" ]]; do
+    if [[ "$above" -ef "$REPO_ROOT" ]]; then
+      parent=$(repo_path --git-dir) || return 1
+      break
+    fi
+    above=${above%/*}
+  done
+  mktemp -d "$parent/check-uncommitted.XXXXXX"
+}
+
 prepare() {
   local file from format head setting shared
   INDEX=$(repo_path --git-path index) && OBJECTS=$(repo_path --git-path objects) \
@@ -73,11 +90,6 @@ prepare() {
     from=$(repo_path --git-path "info/$file") || return 1
     [[ ! -f "$from" ]] || cp "$from" "$WORKDIR/.git/info/$file" || return 1
   done
-  # With TMPDIR inside the repository, this folder is not a change to it.
-  from=$(cd -P "$WORKDIR" && pwd) || return 1
-  if [[ "$from" == "$REPO_ROOT"/* ]]; then
-    printf '\n/%s/\n' "${from#"$REPO_ROOT"/}" >> "$WORKDIR/.git/info/exclude" || return 1
-  fi
   # Read where the repository is, so a global includeIf for its folder still counts.
   # Each entry is the key, a line break and the value; the last of a key wins. A key
   # written with no value has no line break, and means true.
@@ -97,21 +109,28 @@ private_status() {
   private_git status --porcelain -z --ignore-submodules=dirty "$@" >"$WORKDIR/status" 2>"$WORKDIR/err"
 }
 
-# ignored_submodule PATH: PATH is a submodule whose moving to another commit git would
-# not report here (`ignore = all`), which the option above overrides. The first of these
+# Reads .gitmodules from the index when the file is not there, as git does.
+modules_config() {
+  local modules="$REPO_ROOT/.gitmodules"
+  if [[ -L "$modules" ]]; then return 1
+  elif [[ -e "$modules" ]]; then git config --file "$modules" "$@"
+  else private_git config --blob :.gitmodules "$@"; fi 2>/dev/null
+}
+
+# ignored_submodule PATH: PATH is a submodule whose changes git would not report here
+# (`ignore = all`), which the option above overrides. The first of these
 # that is set decides, as it does for git 2.39.5: its ignore in the config, its ignore in
 # .gitmodules, diff.ignoreSubmodules.
 ignored_submodule() {
-  local entry ignore='' name='' modules="$REPO_ROOT/.gitmodules"
-  [[ $(private_git ls-files -s -- ":(top,literal)$1" 2>/dev/null) == "160000 "* ]] || return 1
-  if [[ -f "$modules" && ! -L "$modules" ]]; then
-    while IFS= read -r -d '' entry; do
-      [[ "${entry#*$'\n'}" != "$1" ]] || name=${entry%%$'\n'*}
-    done < <(git config --file "$modules" -z --get-regexp '^submodule\..*\.path$' 2>/dev/null)
-  fi
+  local entry ignore='' name=''
+  # Matched here, not by asking git: this runs for every changed file.
+  [[ $'\n'"$SUBMODULES"$'\n' == *$'\t'"$1"$'\n'* ]] || return 1
+  while IFS= read -r -d '' entry; do
+    [[ "${entry#*$'\n'}" != "$1" ]] || name=${entry%%$'\n'*}
+  done < <(modules_config -z --get-regexp '^submodule\..*\.path$')
   if [[ -n "$name" ]]; then
     name=${name%.path}
-    ignore=$(git -C "$REPO_ROOT" config --get "$name.ignore" || git config --file "$modules" --get "$name.ignore")
+    ignore=$(git -C "$REPO_ROOT" config --get "$name.ignore" || modules_config --get "$name.ignore")
   fi
   [[ -n "$ignore" ]] || ignore=$(git -C "$REPO_ROOT" config --get diff.ignoreSubmodules)
   [[ "$ignore" == all ]]
@@ -124,7 +143,7 @@ count_changes() {
   while IFS= read -r -d '' entry; do
     case $entry in
       '?? '*) UNTRACKED=$((UNTRACKED + 1)); continue ;;
-      ' M '*) [[ -n "$SUBMODULES" ]] && ignored_submodule "${entry:3}" && continue ;;
+      ' '[MDT]' '*) [[ -n "$SUBMODULES" ]] && ignored_submodule "${entry:3}" && continue ;;
       # The name it had before follows as an entry of its own.
       R*|C*|?R*|?C*) IFS= read -r -d '' entry ;;
     esac
@@ -132,9 +151,15 @@ count_changes() {
   done < "$WORKDIR/status"
 }
 
-FILTERS='^filter\..*\.(clean|process)$'
+# The filters a git would run, given how to call it: the last value of each key, since
+# one set globally and again for the repository is listed twice.
+filters() {
+  "$@" config -z --get-regexp '^filter\..*\.(clean|process)$' | LC_ALL=C tr '\n\0' '\t\n' \
+    | LC_ALL=C awk -F '\t' '{ last[$1] = $0 } END { for (key in last) print last[key] }' | LC_ALL=C sort
+}
+
 PROBLEM='' SUBMODULES='' OWN_FILTERS='' TRACKED=0 UNTRACKED=0
-if ! WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/check-uncommitted.XXXXXX" 2>/dev/null); then
+if ! WORKDIR=$(make_workdir 2>/dev/null); then
   PROBLEM="no temporary folder"
 elif ! prepare 2>"$WORKDIR/err"; then
   PROBLEM="could not read the repository"
@@ -142,11 +167,11 @@ elif ! prepare 2>"$WORKDIR/err"; then
 # never fetched. The rename then counts as two changes.
 elif ! private_status && ! private_status --no-renames; then
   PROBLEM="git status failed"
-elif ! SUBMODULES=$(private_git ls-files -s 2>"$WORKDIR/err" | grep '^160000 '; exit "${PIPESTATUS[0]}"); then
+elif ! SUBMODULES=$(private_git ls-files -s -z 2>"$WORKDIR/err" | LC_ALL=C tr '\0' '\n' | LC_ALL=C grep '^160000 '; exit "${PIPESTATUS[0]}"); then
   PROBLEM="git ls-files failed"
 else
   count_changes
-  if [[ "$(git -C "$REPO_ROOT" config --get-regexp "$FILTERS")" != "$(private_git config --get-regexp "$FILTERS")" ]]; then
+  if [[ "$(filters git -C "$REPO_ROOT")" != "$(filters private_git)" ]]; then
     OWN_FILTERS=1
   fi
 fi
