@@ -52,8 +52,8 @@ REPO_NAME=$(basename "$REPO_ROOT")
 # not run, as if the repository had set it, while the settings below count from there too.
 # HOME is still the session's; settings entries that start hooks by ~ follow it as well.
 # The user's own filters do run, but on the PATH above and without the session's other
-# variables, so one that needs those can fail. The message says so when a file counted as
-# modified has such a filter.
+# variables, so one that needs those can fail. The message says so when a tracked file has
+# such a filter.
 SETTINGS='^(core\.(autocrlf|eol|filemode|ignorecase|symlinks|precomposeunicode|trustctime|checkstat|excludesfile|attributesfile|sparsecheckout|usereplacerefs)|sparse\.expectfilesoutsideofpatterns|status\.(showuntrackedfiles|renames|renamelimit)|diff\.(renames|renamelimit))$'
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/claude-check-uncommitted"  # the markers
@@ -199,33 +199,30 @@ ignored_submodule() {
 }
 
 # Sets TRACKED and UNTRACKED from the status file. A submodule's staged move counts, as
-# it does for git whatever `ignore` says. Lists the files changed since they were staged.
+# it does for git whatever `ignore` says.
 count_changes() {
   local entry
   while IFS= read -r -d '' entry; do
     case $entry in
       '?? '*) UNTRACKED=$((UNTRACKED + 1)); continue ;;
       ' '[MDT]' '*) [[ -n "$SUBMODULES" ]] && ignored_submodule "${entry:3}" && continue ;;
-    esac
-    [[ "${entry:1:1}" != M ]] || printf '%s\0' "${entry:3}" >&3
-    case $entry in
       # The name it had before follows as an entry of its own.
       R*|C*|?R*|?C*) IFS= read -r -d '' entry ;;
     esac
     TRACKED=$((TRACKED + 1))
-  done < "$WORKDIR/status" 3>"$WORKDIR/changed"
+  done < "$WORKDIR/status"
 }
 
-# Whether one of the files count_changes listed goes through a filter the status ran.
-filtered_change() {
-  local value last=''
-  while IFS= read -r -d '' _ && IFS= read -r -d '' _ && IFS= read -r -d '' value; do
-    [[ "$value" != "$last" ]] || continue
-    last=$value
+# Whether a tracked file goes through one of the filters the status runs. Each name is
+# looked up once: a repository can name one that is not set up for thousands of files.
+uses_filter() {
+  local value
+  while IFS= read -r value; do
     [[ ! "$value" =~ ^(unspecified|unset|set)$ ]] || continue
     ! private_git config --get "filter.$value.clean" >/dev/null || return 0
     ! private_git config --get "filter.$value.process" >/dev/null || return 0
-  done < <(private_git check-attr -z --stdin filter <"$WORKDIR/changed" 2>/dev/null)
+  done < <(private_git ls-files -z | private_git check-attr -z --stdin filter 2>/dev/null \
+    | LC_ALL=C tr '\n\0' '\0\n' | LC_ALL=C awk 'NR % 3 == 0 && !seen[$0]++')
   return 1
 }
 
@@ -251,10 +248,12 @@ elif ! SUBMODULES=$(submodules); then
   PROBLEM="git ls-files failed"
 else
   count_changes
-  if [[ "$(filters git -C "$REPO_ROOT")" != "$(filters private_git)" ]]; then
+  RUN=$(filters private_git)
+  # One the session's git would run and this one did not, or ran as another command.
+  if [[ -n $(LC_ALL=C comm -23 <(filters git -C "$REPO_ROOT") <(printf '%s\n' "$RUN")) ]]; then
     FILTERS="filters this repository or session sets were not run"
-  elif filtered_change; then
-    FILTERS="a filter ran without this session's PATH and environment"
+  elif [[ -n "$RUN" ]] && uses_filter; then
+    FILTERS="filters here run without this session's PATH and environment"
   fi
 fi
 if [[ -n "$PROBLEM" && -n "$WORKDIR" && -s "$WORKDIR/err" ]]; then
