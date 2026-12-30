@@ -218,7 +218,7 @@ count_changes() {
 # name: a repository can name thousands that are not set up.
 uses_filter() {
   LC_ALL=C grep -qxFf <(private_git config --name-only --get-regexp '^filter\..*\.(clean|process)$' \
-      | sed 's/^filter\.//; s/\.[a-z]*$//') \
+      | LC_ALL=C sed 's/^filter\.//; s/\.[a-z]*$//') \
     <(private_git ls-files -z | private_git check-attr -z --stdin filter 2>/dev/null \
       | LC_ALL=C tr '\n\0' '\0\n' | LC_ALL=C awk 'NR % 3 == 0 && !/^(unspecified|unset|set)$/')
 }
