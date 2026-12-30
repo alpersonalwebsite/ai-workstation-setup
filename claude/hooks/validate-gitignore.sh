@@ -28,9 +28,10 @@ has_git() {
 # a repository names (core.fsmonitor, and a partial clone's fetch when it expands a
 # sparse index), and this hook runs outside the sandbox: a repository must not pick
 # what runs here. So it lists from a git folder made here, which has the repository's
-# index and objects and none of its config. In a subshell, so the trap is its own.
-# Exits 2 when this git is too old, 3 when it cannot make a folder, 4 when the list may
-# have gaps, 1 for anything else. check-uncommitted.sh makes a similar folder, so a fix to
+# index and objects and none of its config, nor any config from outside it, which a
+# project's settings can name (GIT_CONFIG_GLOBAL). In a subshell, so the trap is its own.
+# Exits 2 when this git is too old, 3 when it cannot make a folder, 5 without mktemp, 4
+# when the list may have gaps, 1 for anything else. check-uncommitted.sh makes a similar folder, so a fix to
 # this one may be due there too.
 list_tracked() (
   index=$(git -C "$1" rev-parse --path-format=absolute --git-path index) \
@@ -38,12 +39,17 @@ list_tracked() (
     && format=$(git -C "$1" rev-parse --show-object-format) || exit 1
   # A git too old for these options prints them back and succeeds.
   [[ "$index" == /* && "$objects" == /* && "$format" != -* ]] || exit 2
-  # Not in TMPDIR: a session can point it where sandboxed commands write, and one still
-  # running could then change the config here before git reads it.
+  command -v mktemp >/dev/null || exit 5
+  # Not in TMPDIR, not even when this folder cannot be written: a session can point it
+  # where sandboxed commands write, and one still running could then change the config
+  # here before git reads it.
   parent=$HOME/.local/state/claude-validate-gitignore
-  { mkdir -p "$parent" && [[ -w "$parent" ]]; } 2>/dev/null || parent=${TMPDIR:-/tmp}
-  dir=$(mktemp -d "$parent/tracked-files.XXXXXX") || exit 3
+  mkdir -p "$parent" && dir=$(mktemp -d "$parent/tracked-files.XXXXXX") || exit 3
   trap '[[ "$dir" == /*/* && -d "$dir" ]] && rm -rf "$dir"' EXIT
+  # The folder of a run that was killed.
+  find "$parent" -mindepth 1 -maxdepth 1 -type d -name 'tracked-files.*' -mtime +7 -exec rm -rf {} +
+  unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
   GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$dir" || exit 1
   # A split index keeps most entries in a second file, looked up in the git folder. Old
   # ones stay behind, so one that cannot be copied may not matter: git fails if it does.
@@ -256,7 +262,8 @@ else
   # Same rule as above: could not look is not the same as nothing found.
   case $LIST_RC in
     2) WHY="this git is too old for rev-parse --path-format or --show-object-format" ;;
-    3) WHY="no temporary folder" ;;
+    3) WHY="could not make a folder in ~/.local/state/claude-validate-gitignore" ;;
+    5) WHY="mktemp unavailable" ;;
     *) WHY="git ls-files failed" ;;
   esac
   WARNINGS+=("tracked-file check NOT PERFORMED ($WHY)")

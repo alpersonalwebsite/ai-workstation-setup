@@ -308,8 +308,9 @@ does not match what you asked for, or the manual-only flag described below.
     does not satisfy the check for it. A folder that is not a git repo is silent.
     The warning goes to both the user and Claude. It lists tracked files from a
     temporary git folder, since `git ls-files` can start programs a repo's config
-    names. That folder is under `~/.local/state/claude-validate-gitignore/`, or in
-    `TMPDIR` when it cannot write there. It says NOT PERFORMED, with the reason, when it cannot get the list, and
+    names; no global or system git config is read there. That folder is under
+    `~/.local/state/claude-validate-gitignore/`, never in `TMPDIR`. It says NOT PERFORMED,
+    with the reason, when it cannot write there or cannot get the list, and
     INCOMPLETE when git could read only part of it. It needs a git whose `rev-parse` has `--path-format` and
     `--show-object-format` (run with 2.39.5).
   - `gitleaks-check.sh` (**PostToolUse** on Write and Edit) runs `gitleaks` on the
@@ -333,15 +334,19 @@ does not match what you asked for, or the manual-only flag described below.
     the repo clean. It keeps its markers in `~/.local/state/claude-check-uncommitted/`
     (under `$XDG_STATE_HOME` instead, when that is set). Never blocks.
     It runs `git status` from a temporary git folder, because git starts programs
-    a repo's config names, and hooks run with your full access. That folder is made
-    beside the markers, not in `TMPDIR`, which a sandboxed command may be able to
-    write to; keep the sandbox's write list clear of `~/.local/state`. Settings that only
+    a repo's config names, and hooks run with your full access. That folder is
+    always under `~/.local/state/claude-check-uncommitted/`, never in `TMPDIR` or
+    `$XDG_STATE_HOME`, which a sandboxed command may be able to write to; keep the
+    sandbox's write list clear of `~/.local/state`. The one exception is a repo that
+    holds that folder, such as a home folder: there it goes in the repo's own git folder.
+    Not covered: the session's environment. A project's settings can set `PATH`, which
+    picks the `git` that runs, and `GIT_CONFIG_GLOBAL`, whose filters do run. Settings that only
     shape the answer (line endings, file mode, excludes, sparse checkout) are
     carried over. Changed files inside a submodule are not looked at, and it says
     so. A filter set only for that repo is not run, so a file can show as modified
     that is not, or the other way round; the message says that too. A clean repo
     with submodules or such a filter gets one line per session saying what was not
-    checked. When the repo cannot be read or no temporary folder can be made, it
+    checked. When the repo cannot be read or that folder cannot be written, it
     says the check was NOT PERFORMED and why, and again only after a stop where
     the check worked.
     It needs a git whose `rev-parse` has `--path-format` and `--show-object-format`

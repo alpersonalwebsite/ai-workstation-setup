@@ -39,9 +39,13 @@ REPO_NAME=$(basename "$REPO_ROOT")
 # What that costs: files changed inside a submodule are not looked at, and the
 # message says so; and a filter set only for this repository is not run, so a file can
 # show as modified that is not, or the other way round, which the message says too.
-SETTINGS='^(core\.(autocrlf|eol|filemode|ignorecase|symlinks|precomposeunicode|trustctime|checkstat|excludesfile|attributesfile|sparsecheckout)|sparse\.expectfilesoutsideofpatterns|status\.(showuntrackedfiles|renames|renamelimit)|diff\.(renames|renamelimit))$'
+#
+# Not covered: this session's environment. A project's settings can set PATH, HOME or
+# GIT_CONFIG_GLOBAL, and with PATH alone can name the git that runs here.
+SETTINGS='^(core\.(autocrlf|eol|filemode|ignorecase|symlinks|precomposeunicode|trustctime|checkstat|excludesfile|attributesfile|sparsecheckout|usereplacerefs)|sparse\.expectfilesoutsideofpatterns|status\.(showuntrackedfiles|renames|renamelimit)|diff\.(renames|renamelimit))$'
 
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/claude-check-uncommitted"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/claude-check-uncommitted"  # the markers
+PRIVATE_DIR="$HOME/.local/state/claude-check-uncommitted"  # the git folder
 WORKDIR=
 # shellcheck disable=SC2317,SC2329 # called by the trap below
 cleanup() {
@@ -57,14 +61,14 @@ private_git() (
     GIT_OBJECT_DIRECTORY="$OBJECTS" git -C "$REPO_ROOT" -c core.fsmonitor=false "$@"
 )
 
-# In the state folder, not TMPDIR: a session can point TMPDIR where sandboxed commands
-# write, and one still running could then change the config here before git reads it.
-# With the state folder inside the repository, as when a home folder is one, a folder
-# there would count as a change, so it goes in the git folder, which status never looks in.
+# Not in TMPDIR or XDG_STATE_HOME, not even when this folder cannot be written: a session
+# can point those where sandboxed commands write, and one still running could then change
+# the config here before git reads it. With this folder inside the repository, as when a
+# home folder is one, a folder there would count as a change, so it goes in the
+# repository's git folder, which status never looks in.
 make_workdir() {
   local above parent
-  mkdir -p "$STATE_DIR" 2>/dev/null
-  parent=$(cd -P "$STATE_DIR" && [[ -w . ]] && pwd) || parent=$(cd -P "${TMPDIR:-/tmp}" && pwd) || return 1
+  mkdir -p "$PRIVATE_DIR" && parent=$(cd -P "$PRIVATE_DIR" && pwd) || return 1
   above=$parent
   # Compared as folders, not names: a volume can ignore letter case.
   while [[ -n "$above" ]]; do
@@ -80,7 +84,7 @@ make_workdir() {
 }
 
 prepare() {
-  local file from format head setting shared
+  local config file from format head object ref setting shared
   INDEX=$(repo_path --git-path index) && OBJECTS=$(repo_path --git-path objects) \
     && format=$(repo_path --show-object-format) || return 1
   # A git too old for these options prints them back and succeeds.
@@ -91,10 +95,19 @@ prepare() {
   # With these inherited, init would work on the folder they name.
   (unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
     GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$WORKDIR") || return 1
+  # What init found out about the volume this folder is on, which can differ from the
+  # repository's settings and git's defaults.
+  config=$(LC_ALL=C grep -viE '^[[:space:]]*(filemode|ignorecase|precomposeunicode|symlinks) = ' "$WORKDIR/.git/config") \
+    && printf '%s\n' "$config" > "$WORKDIR/.git/config" || return 1
   if head=$(repo_path --verify -q HEAD); then
     printf '%s\n' "$head" > "$WORKDIR/.git/HEAD" || return 1
   fi
-  mkdir -p "$WORKDIR/.git/info" || return 1
+  # Written by hand: update-ref refuses a replacement a partial clone never fetched.
+  mkdir -p "$WORKDIR/.git/info" "$WORKDIR/.git/refs/replace" || return 1
+  while read -r object ref; do
+    [[ "$ref" =~ ^refs/replace/[0-9a-f]+$ ]] || continue
+    printf '%s\n' "$object" > "$WORKDIR/.git/$ref" || return 1
+  done < <(git -C "$REPO_ROOT" for-each-ref --format='%(objectname) %(refname)' refs/replace)
   for file in exclude attributes; do
     from=$(repo_path --git-path "info/$file") || return 1
     [[ ! -f "$from" ]] || cp "$from" "$WORKDIR/.git/info/$file" || return 1
@@ -178,7 +191,7 @@ filters() {
 
 PROBLEM='' SUBMODULES='' OWN_FILTERS='' TRACKED=0 UNTRACKED=0
 if ! WORKDIR=$(make_workdir 2>/dev/null); then
-  PROBLEM="no temporary folder"
+  PROBLEM="could not make a folder in ~/.local/state/claude-check-uncommitted"
 elif ! prepare 2>"$WORKDIR/err"; then
   PROBLEM="could not read the repository"
 # Again without renames: in a partial clone, comparing for one can need a file that was
@@ -193,7 +206,7 @@ else
     OWN_FILTERS=1
   fi
 fi
-if [[ -n "$PROBLEM" && -s "$WORKDIR/err" ]]; then
+if [[ -n "$PROBLEM" && -n "$WORKDIR" && -s "$WORKDIR/err" ]]; then
   IFS= read -r REASON < "$WORKDIR/err"
   PROBLEM="$PROBLEM: ${REASON:0:200}"
 fi
@@ -252,5 +265,7 @@ if [[ -n "$MARKER" ]] && mkdir -p "$STATE_DIR" 2>/dev/null; then
   : 2>/dev/null > "$MARKER"
   # Sessions end without telling this hook, so old markers are cleared here.
   find "$STATE_DIR" -type f -mtime +7 -delete 2>/dev/null
+  # And the git folder of a run that was killed.
+  find "$PRIVATE_DIR" -mindepth 1 -maxdepth 1 -type d -name 'check-uncommitted.*' -mtime +7 -exec rm -rf {} + 2>/dev/null
 fi
 exit 0
