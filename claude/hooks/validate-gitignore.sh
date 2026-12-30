@@ -1,6 +1,8 @@
 #!/bin/bash
 PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin
 unset DEVELOPER_DIR  # a project's settings env block can set PATH and DEVELOPER_DIR, so this hook sets its own
+# Inherited, these would point every git call here at the repository they name.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
 INPUT=$(cat)
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
 
@@ -36,12 +38,17 @@ list_tracked() (
     && format=$(git -C "$1" rev-parse --show-object-format) || exit 1
   # A git too old for these options prints them back and succeeds.
   [[ "$index" == /* && "$objects" == /* && "$format" != -* ]] || exit 2
-  dir=$(mktemp -d "${TMPDIR:-/tmp}/tracked-files.XXXXXX") || exit 3
+  # Not in TMPDIR: a session can point it where sandboxed commands write, and one still
+  # running could then change the config here before git reads it.
+  parent=$HOME/.local/state/claude-validate-gitignore
+  { mkdir -p "$parent" && [[ -w "$parent" ]]; } 2>/dev/null || parent=${TMPDIR:-/tmp}
+  dir=$(mktemp -d "$parent/tracked-files.XXXXXX") || exit 3
   trap '[[ "$dir" == /*/* && -d "$dir" ]] && rm -rf "$dir"' EXIT
   GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$dir" || exit 1
-  # A split index keeps most entries in a second file, looked up in the git folder.
+  # A split index keeps most entries in a second file, looked up in the git folder. Old
+  # ones stay behind, so one that cannot be copied may not matter: git fails if it does.
   for shared in "${index%/*}"/sharedindex.*; do
-    [[ ! -f "$shared" ]] || cp "$shared" "$dir/.git/" || exit 1
+    [[ ! -f "$shared" ]] || cp "$shared" "$dir/.git/" || :
   done
   LC_ALL=C GIT_DIR="$dir/.git" GIT_WORK_TREE="$1" GIT_INDEX_FILE="$index" GIT_OBJECT_DIRECTORY="$objects" \
     git -C "$1" -c core.fsmonitor=false ls-files -z 2>"$dir/err" || exit 1
@@ -227,7 +234,8 @@ elif [[ -z "$GIT_READS" ]]; then
 # one piece and an escape code in it does nothing. Controls outside ASCII, such as
 # U+009B, are left as they are.
 elif TRACKED=$(list_tracked "$ROOT" 2>/dev/null | LC_ALL=C tr '\0\001-\037\177' '\n?'
-    RCS=("${PIPESTATUS[@]}"); [[ ${RCS[0]} -eq 0 ]] || exit "${RCS[0]}"; exit "${RCS[1]}"); LIST_RC=$?
+    RCS=("${PIPESTATUS[@]}"); [[ ${RCS[0]} -eq 0 || ${RCS[0]} -eq 4 ]] || exit "${RCS[0]}"
+    [[ ${RCS[1]} -eq 0 ]] || exit 1; exit "${RCS[0]}"); LIST_RC=$?
   [[ $LIST_RC -eq 0 || $LIST_RC -eq 4 ]]; then
   TRACKED_ENV=$(printf '%s\n' "$TRACKED" \
     | LC_ALL=C awk -F/ 'seen[$0]++ { next }  # a file in a merge conflict is listed up to three times

@@ -41,6 +41,7 @@ REPO_NAME=$(basename "$REPO_ROOT")
 # show as modified that is not, or the other way round, which the message says too.
 SETTINGS='^(core\.(autocrlf|eol|filemode|ignorecase|symlinks|precomposeunicode|trustctime|checkstat|excludesfile|attributesfile|sparsecheckout)|sparse\.expectfilesoutsideofpatterns|status\.(showuntrackedfiles|renames|renamelimit)|diff\.(renames|renamelimit))$'
 
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/claude-check-uncommitted"
 WORKDIR=
 # shellcheck disable=SC2317,SC2329 # called by the trap below
 cleanup() {
@@ -50,16 +51,20 @@ cleanup() {
 trap cleanup EXIT
 
 repo_path() { git -C "$REPO_ROOT" rev-parse --path-format=absolute "$@"; }
-private_git() {
+private_git() (
+  unset GIT_COMMON_DIR  # would lead back to the repository's config
   GIT_OPTIONAL_LOCKS=0 GIT_DIR="$WORKDIR/.git" GIT_WORK_TREE="$REPO_ROOT" GIT_INDEX_FILE="$INDEX" \
     GIT_OBJECT_DIRECTORY="$OBJECTS" git -C "$REPO_ROOT" -c core.fsmonitor=false "$@"
-}
+)
 
-# With TMPDIR inside the repository, a folder there would count as a change to it, so
-# it goes in the git folder, which status never looks in.
+# In the state folder, not TMPDIR: a session can point TMPDIR where sandboxed commands
+# write, and one still running could then change the config here before git reads it.
+# With the state folder inside the repository, as when a home folder is one, a folder
+# there would count as a change, so it goes in the git folder, which status never looks in.
 make_workdir() {
   local above parent
-  parent=$(cd -P "${TMPDIR:-/tmp}" && pwd) || return 1
+  mkdir -p "$STATE_DIR" 2>/dev/null
+  parent=$(cd -P "$STATE_DIR" && [[ -w . ]] && pwd) || parent=$(cd -P "${TMPDIR:-/tmp}" && pwd) || return 1
   above=$parent
   # Compared as folders, not names: a volume can ignore letter case.
   while [[ -n "$above" ]]; do
@@ -83,7 +88,9 @@ prepare() {
     echo "this git is too old for rev-parse --path-format or --show-object-format" >&2
     return 1
   fi
-  GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$WORKDIR" || return 1
+  # With these inherited, init would work on the folder they name.
+  (unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+    GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$WORKDIR") || return 1
   if head=$(repo_path --verify -q HEAD); then
     printf '%s\n' "$head" > "$WORKDIR/.git/HEAD" || return 1
   fi
@@ -99,9 +106,10 @@ prepare() {
     [[ "$setting" == *$'\n'* ]] || setting+=$'\n'true
     git config --file "$WORKDIR/.git/config" --replace-all "${setting%%$'\n'*}" "${setting#*$'\n'}" || return 1
   done < <(git -C "$REPO_ROOT" config -z --get-regexp "$SETTINGS")
-  # A split index keeps most entries in a second file, looked up in the git folder.
+  # A split index keeps most entries in a second file, looked up in the git folder. Old
+  # ones stay behind, so one that cannot be copied may not matter: git fails if it does.
   for shared in "${INDEX%/*}"/sharedindex.*; do
-    [[ ! -f "$shared" ]] || cp "$shared" "$WORKDIR/.git/" || return 1
+    [[ ! -f "$shared" ]] || cp "$shared" "$WORKDIR/.git/" 2>/dev/null || :
   done
 }
 
@@ -214,7 +222,6 @@ fi
 # The folder's name is in it, and an escape code there must not reach a terminal.
 MESSAGE=${MESSAGE//[[:cntrl:]]/?}
 
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/claude-check-uncommitted"
 MARKER=
 if [[ "$SESSION" =~ ^[A-Za-z0-9_-]+$ ]]; then
   MARKER="$STATE_DIR/$SESSION.$(printf '%s' "$REPO_ROOT" | cksum | tr ' ' '-')"
