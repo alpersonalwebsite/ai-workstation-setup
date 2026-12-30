@@ -1,4 +1,8 @@
-#!/bin/bash
+#!/bin/bash -p
+PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin
+unset DEVELOPER_DIR  # a project's settings env block can set PATH and DEVELOPER_DIR, so this hook sets its own
+# Inherited, these would point every git call here at the repository they name.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
 # Stop hook: warn when Claude finishes with uncommitted changes in the working tree.
 # Warn-only: never blocks the stop. Silent when clean, when cwd is not a git
 # repo, or when the repo root cannot be resolved (e.g. corrupted repo, perms). When
@@ -12,6 +16,9 @@
 # removes those for changes and for a failed check, so the next is reported again (a
 # commit and new edits within one reply leave no clean stop, so they are not). With no
 # usable session id, or nowhere to write the marker, it warns every time rather than never.
+#
+# -p on the first line: bash then ignores BASH_ENV and functions the environment exports,
+# such as one named git.
 
 INPUT=$(cat)
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
@@ -40,8 +47,10 @@ REPO_NAME=$(basename "$REPO_ROOT")
 # message says so; and a filter set only for this repository is not run, so a file can
 # show as modified that is not, or the other way round, which the message says too.
 #
-# Not covered: this session's environment. A project's settings can set PATH, HOME or
-# GIT_CONFIG_GLOBAL, and with PATH alone can name the git that runs here.
+# The git that does this gets an environment of its own as well, since a project's
+# settings can set this session's: a filter from GIT_CONFIG_GLOBAL or XDG_CONFIG_HOME is
+# not run, as if the repository had set it, while the settings below count from there too.
+# HOME is still the session's; settings entries that start hooks by ~ follow it as well.
 SETTINGS='^(core\.(autocrlf|eol|filemode|ignorecase|symlinks|precomposeunicode|trustctime|checkstat|excludesfile|attributesfile|sparsecheckout|usereplacerefs)|sparse\.expectfilesoutsideofpatterns|status\.(showuntrackedfiles|renames|renamelimit)|diff\.(renames|renamelimit))$'
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/claude-check-uncommitted"  # the markers
@@ -55,11 +64,13 @@ cleanup() {
 trap cleanup EXIT
 
 repo_path() { git -C "$REPO_ROOT" rev-parse --path-format=absolute "$@"; }
-private_git() (
-  unset GIT_COMMON_DIR  # would lead back to the repository's config
-  GIT_OPTIONAL_LOCKS=0 GIT_DIR="$WORKDIR/.git" GIT_WORK_TREE="$REPO_ROOT" GIT_INDEX_FILE="$INDEX" \
+clean_env() {
+  /usr/bin/env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" ${GIT_CONFIG_NOSYSTEM:+GIT_CONFIG_NOSYSTEM=1} "$@"
+}
+private_git() {
+  clean_env GIT_OPTIONAL_LOCKS=0 GIT_DIR="$WORKDIR/.git" GIT_WORK_TREE="$REPO_ROOT" GIT_INDEX_FILE="$INDEX" \
     GIT_OBJECT_DIRECTORY="$OBJECTS" git -C "$REPO_ROOT" -c core.fsmonitor=false "$@"
-)
+}
 
 # Not in TMPDIR or XDG_STATE_HOME, not even when this folder cannot be written: a session
 # can point those where sandboxed commands write, and one still running could then change
@@ -92,9 +103,7 @@ prepare() {
     echo "this git is too old for rev-parse --path-format or --show-object-format" >&2
     return 1
   fi
-  # With these inherited, init would work on the folder they name.
-  (unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
-    GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$WORKDIR") || return 1
+  clean_env GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$WORKDIR" || return 1
   # What init found out about the volume this folder is on, which can differ from the
   # repository's settings and git's defaults.
   config=$(LC_ALL=C grep -viE '^[[:space:]]*(filemode|ignorecase|precomposeunicode|symlinks) = ' "$WORKDIR/.git/config") \
@@ -119,6 +128,13 @@ prepare() {
     [[ "$setting" == *$'\n'* ]] || setting+=$'\n'true
     git config --file "$WORKDIR/.git/config" --replace-all "${setting%%$'\n'*}" "${setting#*$'\n'}" || return 1
   done < <(git -C "$REPO_ROOT" config -z --get-regexp "$SETTINGS")
+  # Git reads these two there with no setting naming them.
+  if [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
+    for setting in excludesFile:ignore attributesFile:attributes; do
+      git -C "$REPO_ROOT" config --get "core.${setting%:*}" >/dev/null \
+        || git config --file "$WORKDIR/.git/config" "core.${setting%:*}" "$XDG_CONFIG_HOME/git/${setting#*:}" || return 1
+    done
+  fi
   # A split index keeps most entries in a second file, looked up in the git folder. Old
   # ones stay behind, so one that cannot be copied may not matter: git fails if it does.
   for shared in "${INDEX%/*}"/sharedindex.*; do
@@ -211,6 +227,11 @@ if [[ -n "$PROBLEM" && -n "$WORKDIR" && -s "$WORKDIR/err" ]]; then
   PROBLEM="$PROBLEM: ${REASON:0:200}"
 fi
 
+# The git folder of a run that was killed.
+if [[ -n "$WORKDIR" ]]; then
+  find "${WORKDIR%/*}" -mindepth 1 -maxdepth 1 -type d -name 'check-uncommitted.*' -mtime +7 -exec rm -rf {} + 2>/dev/null
+fi
+
 # What there is to say, and its kind.
 if [[ -n "$PROBLEM" ]]; then
   KIND=problem
@@ -265,7 +286,5 @@ if [[ -n "$MARKER" ]] && mkdir -p "$STATE_DIR" 2>/dev/null; then
   : 2>/dev/null > "$MARKER"
   # Sessions end without telling this hook, so old markers are cleared here.
   find "$STATE_DIR" -type f -mtime +7 -delete 2>/dev/null
-  # And the git folder of a run that was killed.
-  find "$PRIVATE_DIR" -mindepth 1 -maxdepth 1 -type d -name 'check-uncommitted.*' -mtime +7 -exec rm -rf {} + 2>/dev/null
 fi
 exit 0

@@ -339,11 +339,15 @@ does not match what you asked for, or the manual-only flag described below.
     `$XDG_STATE_HOME`, which a sandboxed command may be able to write to; keep the
     sandbox's write list clear of `~/.local/state`. The one exception is a repo that
     holds that folder, such as a home folder: there it goes in the repo's own git folder.
-    Not covered: the session's environment. A project's settings can set `PATH`, which
-    picks the `git` that runs, and `GIT_CONFIG_GLOBAL`, whose filters do run. Settings that only
+    A session opened in `~` can write to both hooks' folders unless `sandbox.filesystem.denyWrite`
+    names `~/.local/state/claude-check-uncommitted` and `~/.local/state/claude-validate-gitignore`.
+    A project's settings can set the session's environment, so the hook sets its own `PATH`
+    and drops the variables that pick a git repo or config; `HOME` is the one it keeps.
+    Filters from a config that `GIT_CONFIG_GLOBAL` names, or one under `$XDG_CONFIG_HOME`,
+    are not run; the ones in `~/.gitconfig` are. Settings that only
     shape the answer (line endings, file mode, excludes, sparse checkout) are
     carried over. Changed files inside a submodule are not looked at, and it says
-    so. A filter set only for that repo is not run, so a file can show as modified
+    so. A filter set only for that repo is not run either, so a file can show as modified
     that is not, or the other way round; the message says that too. A clean repo
     with submodules or such a filter gets one line per session saying what was not
     checked. When the repo cannot be read or that folder cannot be written, it
