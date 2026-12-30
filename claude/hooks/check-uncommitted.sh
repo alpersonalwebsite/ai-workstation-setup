@@ -36,8 +36,9 @@ REPO_ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null) || exit 0
 REPO_NAME=$(basename "$REPO_ROOT")
 
 # Names in a config are bytes. In a locale where one is not valid text, git's own search
-# (`--get-regexp`) passes it over and sed stops at it, so the reading is done in the C
-# locale and only the message is written in the session's.
+# (`--get-regexp`) passes it over and sed stops at it (measured with git 2.39.5 and macOS's
+# sed), so the reading is done in the C locale and only the message is written in the
+# session's.
 SESSION_LC_ALL=${LC_ALL-} SESSION_HAS_LC_ALL=${LC_ALL+1}
 export LC_ALL=C
 
@@ -55,9 +56,10 @@ export LC_ALL=C
 # show as modified that is not, or the other way round, which the message says too.
 #
 # The git that does this gets an environment of its own as well, since a project's
-# settings can set this session's. It reads ~/.gitconfig and ~/.config/git/config: a filter
-# from another file that GIT_CONFIG_GLOBAL or XDG_CONFIG_HOME leads to is not run, as if the
-# repository had set it, while the settings below count from there too.
+# settings can set this session's. It reads ~/.gitconfig and ~/.config/git/config, and each
+# only when the session's git does: a filter from another file that GIT_CONFIG_GLOBAL or
+# XDG_CONFIG_HOME leads to is not run, as if the repository had set it, while the settings
+# below count from there too.
 # HOME is still the session's; settings entries that start hooks by ~ follow it as well.
 # The user's own filters do run, but on the PATH above and without the session's other
 # variables, so one that needs those can fail. Which ones do cannot be told from here, so the
@@ -78,8 +80,20 @@ cleanup() {
 trap cleanup EXIT
 
 repo_path() { git -C "$REPO_ROOT" rev-parse --path-format=absolute "$@"; }
+# The config files the session's git leaves out are left out here too. The names passed on
+# are the user's own, never the session's.
+CONFIGS=(${GIT_CONFIG_NOSYSTEM:+GIT_CONFIG_NOSYSTEM=1} ${GIT_CONFIG_SYSTEM+GIT_CONFIG_NOSYSTEM=1})
+if [[ -n "${GIT_CONFIG_GLOBAL+set}" ]]; then
+  OWN=/dev/null
+  for FILE in "$HOME/.gitconfig" "$HOME/.config/git/config"; do
+    [[ ! "$GIT_CONFIG_GLOBAL" -ef "$FILE" ]] || OWN=$FILE
+  done
+  CONFIGS+=("GIT_CONFIG_GLOBAL=$OWN")
+elif [[ -n "${XDG_CONFIG_HOME:-}" && ! "$XDG_CONFIG_HOME" -ef "$HOME/.config" ]]; then
+  CONFIGS+=(XDG_CONFIG_HOME=/dev/null)
+fi
 clean_env() {
-  /usr/bin/env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" ${GIT_CONFIG_NOSYSTEM:+GIT_CONFIG_NOSYSTEM=1} "$@"
+  /usr/bin/env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" "${CONFIGS[@]}" "$@"
 }
 private_git() {
   clean_env GIT_OPTIONAL_LOCKS=0 GIT_DIR="$WORKDIR/.git" GIT_WORK_TREE="$REPO_ROOT" GIT_INDEX_FILE="$INDEX" \

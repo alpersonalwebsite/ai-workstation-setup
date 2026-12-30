@@ -346,8 +346,8 @@ does not match what you asked for, or the manual-only flag described below.
     and drops the variables that pick a git repo. It keeps `HOME`.
     Filters from a config that `GIT_CONFIG_GLOBAL` names, or one under `$XDG_CONFIG_HOME`,
     are not run, though an ignore file it names still counts, so it can hide untracked
-    files. The filters in `~/.gitconfig` and `~/.config/git/config` do run, whichever
-    variable names those files, on that `PATH` and without the session's
+    files. The filters in `~/.gitconfig` and `~/.config/git/config` do run, when
+    the session's git reads those files, on that `PATH` and without the session's
     other variables, so one that needs more can fail; when a tracked file has one, the
     message says the result may be off. One set as `required` that cannot run makes the
     check NOT PERFORMED. Settings that only
@@ -356,9 +356,9 @@ does not match what you asked for, or the manual-only flag described below.
     so. A filter set only for that repo is not run either, so a file can show as modified
     that is not, or the other way round; the message says that too. A clean repo
     with submodules or filters gets one line per session saying what was not
-    checked. When the repo cannot be read or that folder cannot be written, it
-    says the check was NOT PERFORMED and why, and again only after a stop where
-    the check worked.
+    checked. When the repo cannot be read, it says the check was NOT PERFORMED and
+    why, and again only after a stop where the check worked. When that folder cannot
+    be written, it says so at every stop, since the markers go there too.
     It needs a git whose `rev-parse` has `--path-format` and `--show-object-format`
     (2.31 or later, going by git's own source; run with 2.39.5 only).
   - `check-gitleaks.sh` (**SessionStart**) says at the start of each session
