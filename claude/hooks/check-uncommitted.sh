@@ -154,8 +154,10 @@ prepare() {
     return 1
   fi
   clean_env GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$WORKDIR" || return 1
-  # Git before 2.32 does not know the variable, and would read the user's config.
-  if [[ $(GIT_CONFIG_GLOBAL="$WORKDIR/.git/config" git config --global core.repositoryformatversion) == '' ]]; then
+  # Git before 2.32 does not know the variable, and would read the user's config, where no
+  # value is this folder's name.
+  git config --file "$WORKDIR/probe" hook.folder "$WORKDIR" || return 1
+  if [[ $(clean_env GIT_CONFIG_GLOBAL="$WORKDIR/probe" git config --global hook.folder) != "$WORKDIR" ]]; then
     echo "this git is too old for GIT_CONFIG_GLOBAL" >&2
     return 1
   fi
@@ -271,8 +273,11 @@ used_filters() {
     | tr '\n\0' '\0\n' | awk 'NR % 3 == 0 && !/^(unspecified|unset|set)$/' | sort -u \
     | while IFS= read -r name; do printf '%q\n' "filter.$name.clean" "filter.$name.process"; done
 }
-# uses LIST: a tracked file goes through one of the filters in LIST.
-uses() { [[ -n "$1" && -n "$USED" ]] && grep -qxFf <(cut -f1 <<<"$1") <<<"$USED"; }
+# uses LIST: a tracked file goes through one of the filters in LIST. One set to an empty
+# command, a line break alone here, is none to git.
+uses() {
+  [[ -n "$1" && -n "$USED" ]] && grep -qxFf <(grep -v $'\t\\$\'\\\\n\'$' <<<"$1" | cut -f1) <<<"$USED"
+}
 
 # The filters a git would run, given how to call it: the last value of each key, since
 # one set globally and again for the repository is listed twice. Quoted, to be one to a line.
