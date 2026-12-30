@@ -136,7 +136,7 @@
               "BASHOPTS",
               "/bin/sh",
               "-c",
-              "exec /usr/bin/env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin ${XDG_CONFIG_HOME+XDG_CONFIG_HOME=\"$XDG_CONFIG_HOME\"} ${XDG_STATE_HOME+XDG_STATE_HOME=\"$XDG_STATE_HOME\"} ${GIT_CONFIG_GLOBAL+GIT_CONFIG_GLOBAL=\"$GIT_CONFIG_GLOBAL\"} ${GIT_CONFIG_SYSTEM+GIT_CONFIG_SYSTEM=\"$GIT_CONFIG_SYSTEM\"} ${GIT_CONFIG_NOSYSTEM+GIT_CONFIG_NOSYSTEM=\"$GIT_CONFIG_NOSYSTEM\"} ${LANG+LANG=\"$LANG\"} ${LC_ALL+LC_ALL=\"$LC_ALL\"} ${LC_CTYPE+LC_CTYPE=\"$LC_CTYPE\"} /bin/bash ~/.claude/hooks/check-uncommitted.sh"
+              "exec /usr/bin/env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin ${XDG_CONFIG_HOME+XDG_CONFIG_HOME=\"$XDG_CONFIG_HOME\"} ${GIT_CONFIG_GLOBAL+GIT_CONFIG_GLOBAL=\"$GIT_CONFIG_GLOBAL\"} ${GIT_CONFIG_SYSTEM+GIT_CONFIG_SYSTEM=\"$GIT_CONFIG_SYSTEM\"} ${GIT_CONFIG_NOSYSTEM+GIT_CONFIG_NOSYSTEM=\"$GIT_CONFIG_NOSYSTEM\"} ${LANG+LANG=\"$LANG\"} ${LC_ALL+LC_ALL=\"$LC_ALL\"} ${LC_CTYPE+LC_CTYPE=\"$LC_CTYPE\"} /bin/bash ~/.claude/hooks/check-uncommitted.sh"
             ]
           }
         ]

@@ -35,6 +35,12 @@ git -C "$CWD" rev-parse --git-dir &>/dev/null || exit 0
 REPO_ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null) || exit 0
 REPO_NAME=$(basename "$REPO_ROOT")
 
+# Names in a config are bytes. In a locale where one is not valid text, git's own search
+# (`--get-regexp`) passes it over and sed stops at it, so the reading is done in the C
+# locale and only the message is written in the session's.
+SESSION_LC_ALL=${LC_ALL-} SESSION_HAS_LC_ALL=${LC_ALL+1}
+export LC_ALL=C
+
 # `git status` starts programs the repository names (core.fsmonitor, a clean filter,
 # a partial clone's fetch, the config of a nested repository), and this hook runs
 # outside the sandbox, where a sandboxed command that planted one would get the
@@ -49,16 +55,20 @@ REPO_NAME=$(basename "$REPO_ROOT")
 # show as modified that is not, or the other way round, which the message says too.
 #
 # The git that does this gets an environment of its own as well, since a project's
-# settings can set this session's: a filter from GIT_CONFIG_GLOBAL or XDG_CONFIG_HOME is
-# not run, as if the repository had set it, while the settings below count from there too.
+# settings can set this session's. It reads ~/.gitconfig and ~/.config/git/config: a filter
+# from another file that GIT_CONFIG_GLOBAL or XDG_CONFIG_HOME leads to is not run, as if the
+# repository had set it, while the settings below count from there too.
 # HOME is still the session's; settings entries that start hooks by ~ follow it as well.
 # The user's own filters do run, but on the PATH above and without the session's other
 # variables, so one that needs those can fail. Which ones do cannot be told from here, so the
 # message says so whenever a tracked file has such a filter, git-lfs included.
 SETTINGS='^(core\.(autocrlf|eol|filemode|ignorecase|symlinks|precomposeunicode|trustctime|checkstat|excludesfile|attributesfile|sparsecheckout|usereplacerefs)|sparse\.expectfilesoutsideofpatterns|status\.(showuntrackedfiles|renames|renamelimit)|diff\.(renames|renamelimit))$'
 
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/claude-check-uncommitted"  # the markers
-PRIVATE_DIR="$HOME/.local/state/claude-check-uncommitted"  # the git folder
+# Holds the markers and the git folder. Not in TMPDIR or XDG_STATE_HOME, not even when it
+# cannot be written: a session can point those where sandboxed commands write. One still
+# running could change the config here before git reads it, and a link planted at a marker's
+# name would have this hook empty the file it names.
+STATE_DIR="$HOME/.local/state/claude-check-uncommitted"
 WORKDIR=
 # shellcheck disable=SC2317,SC2329 # called by the trap below
 cleanup() {
@@ -76,12 +86,9 @@ private_git() {
     GIT_OBJECT_DIRECTORY="$OBJECTS" git -C "$REPO_ROOT" -c core.fsmonitor=false "$@"
 }
 
-# Not in TMPDIR or XDG_STATE_HOME, not even when this folder cannot be written: a session
-# can point those where sandboxed commands write, and one still running could then change
-# the config here before git reads it.
 make_workdir() {
   local parent
-  mkdir -p "$PRIVATE_DIR" && parent=$(cd -P "$PRIVATE_DIR" && pwd) || return 1
+  mkdir -p "$STATE_DIR" && parent=$(cd -P "$STATE_DIR" && pwd) || return 1
   mktemp -d "$parent/check-uncommitted.XXXXXX"
 }
 
@@ -92,6 +99,8 @@ skip_own_folder() {
   while [[ -n "$above" ]]; do
     # Compared as folders, not names: a volume can ignore letter case.
     if [[ "$above" -ef "$REPO_ROOT" ]]; then
+      # A repository at the markers' folder itself: naming it would leave everything out.
+      inside=${inside:-/${WORKDIR##*/}}
       SKIP=(-- ":(top,exclude,literal,icase)${inside#/}")
       return
     fi
@@ -112,7 +121,7 @@ prepare() {
   clean_env GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$WORKDIR" || return 1
   # What init found out about the volume this folder is on, which can differ from the
   # repository's settings and git's defaults.
-  config=$(LC_ALL=C grep -viE '^[[:space:]]*(filemode|ignorecase|precomposeunicode|symlinks) = ' "$WORKDIR/.git/config") \
+  config=$(grep -viE '^[[:space:]]*(filemode|ignorecase|precomposeunicode|symlinks) = ' "$WORKDIR/.git/config") \
     && printf '%s\n' "$config" > "$WORKDIR/.git/config" || return 1
   if head=$(repo_path --verify -q HEAD); then
     printf '%s\n' "$head" > "$WORKDIR/.git/HEAD" || return 1
@@ -175,7 +184,7 @@ modules_config() {
 submodules() {
   local entry
   private_git ls-files -s -z >"$WORKDIR/entries" 2>"$WORKDIR/err" || return 1
-  LC_ALL=C tr '\n\0' '\0\n' <"$WORKDIR/entries" | LC_ALL=C grep -a '^160000 ' | LC_ALL=C tr '\n\0' '\0\n' \
+  tr '\n\0' '\0\n' <"$WORKDIR/entries" | grep -a '^160000 ' | tr '\n\0' '\0\n' \
     | while IFS= read -r -d '' entry; do printf '%q\n' "${entry#*$'\t'}"; done
 }
 
@@ -217,10 +226,10 @@ count_changes() {
 # Whether a tracked file goes through one of the filters the status runs. No git call per
 # name: a repository can name thousands that are not set up.
 uses_filter() {
-  LC_ALL=C grep -qxFf <(private_git config --name-only --get-regexp '^filter\..*\.(clean|process)$' \
-      | LC_ALL=C sed 's/^filter\.//; s/\.[a-z]*$//') \
+  grep -qxFf <(private_git config --name-only --get-regexp '^filter\..*\.(clean|process)$' \
+      | sed 's/^filter\.//; s/\.[a-z]*$//') \
     <(private_git ls-files -z | private_git check-attr -z --stdin filter 2>/dev/null \
-      | LC_ALL=C tr '\n\0' '\0\n' | LC_ALL=C awk 'NR % 3 == 0 && !/^(unspecified|unset|set)$/')
+      | tr '\n\0' '\0\n' | awk 'NR % 3 == 0 && !/^(unspecified|unset|set)$/')
 }
 
 # The filters a git would run, given how to call it: the last value of each key, since
@@ -229,7 +238,7 @@ filters() {
   local entry key
   "$@" config -z --get-regexp '^filter\..*\.(clean|process)$' \
     | while IFS= read -r -d '' entry; do key=${entry%%$'\n'*}; printf '%q\t%q\n' "$key" "${entry#"$key"}"; done \
-    | LC_ALL=C awk -F '\t' '{ last[$1] = $0 } END { for (key in last) print last[key] }' | LC_ALL=C sort
+    | awk -F '\t' '{ last[$1] = $0 } END { for (key in last) print last[key] }' | sort
 }
 
 PROBLEM='' SUBMODULES='' FILTERS='' SKIP=() TRACKED=0 UNTRACKED=0
@@ -247,12 +256,13 @@ else
   count_changes
   RUN=$(filters private_git)
   # One the session's git would run and this one did not, or ran as another command.
-  if [[ -n $(LC_ALL=C comm -23 <(filters git -C "$REPO_ROOT") <(printf '%s\n' "$RUN")) ]]; then
+  if [[ -n $(comm -23 <(filters git -C "$REPO_ROOT") <(printf '%s\n' "$RUN")) ]]; then
     FILTERS="filters this repository or session sets were not run"
   elif [[ -n "$RUN" ]] && uses_filter; then
     FILTERS="filters here run without this session's PATH and environment"
   fi
 fi
+if [[ -n "$SESSION_HAS_LC_ALL" ]]; then LC_ALL=$SESSION_LC_ALL; else unset LC_ALL; fi
 if [[ -n "$PROBLEM" && -n "$WORKDIR" && -s "$WORKDIR/err" ]]; then
   IFS= read -r REASON < "$WORKDIR/err"
   PROBLEM="$PROBLEM: ${REASON:0:200}"
@@ -313,7 +323,7 @@ fi
 jq -nc --arg m "$MESSAGE" '{systemMessage:$m}' || exit 0
 
 # Only once the message is out, so one that failed is tried again at the next stop.
-if [[ -n "$MARKER" ]] && mkdir -p "$STATE_DIR" 2>/dev/null; then
+if [[ -n "$MARKER" ]]; then
   : 2>/dev/null > "$MARKER"
   # Sessions end without telling this hook, so old markers are cleared here.
   find "$STATE_DIR" -type f -mtime +7 -delete 2>/dev/null

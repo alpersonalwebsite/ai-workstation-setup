@@ -332,10 +332,10 @@ does not match what you asked for, or the manual-only flag described below.
   - `check-uncommitted.sh` (**Stop**) shows the user a warning when Claude finishes
     with uncommitted changes, naming the repo and counting modified versus
     untracked: once per repo per session, and again once a reply has ended with
-    the repo clean. It keeps its markers in `~/.local/state/claude-check-uncommitted/`
-    (under `$XDG_STATE_HOME` instead, when that is set). Never blocks.
+    the repo clean. It keeps its markers in `~/.local/state/claude-check-uncommitted/`.
+    Never blocks.
     It runs `git status` from a temporary git folder, because git starts programs
-    a repo's config names, and hooks run with your full access. That folder is
+    a repo's config names, and hooks run with your full access. That folder and the markers are
     always under `~/.local/state/claude-check-uncommitted/`, never in `TMPDIR` or
     `$XDG_STATE_HOME`, which a sandboxed command may be able to write to; keep the
     sandbox's write list clear of `~/.local/state`. In a repo that holds that folder,
@@ -346,7 +346,8 @@ does not match what you asked for, or the manual-only flag described below.
     and drops the variables that pick a git repo. It keeps `HOME`.
     Filters from a config that `GIT_CONFIG_GLOBAL` names, or one under `$XDG_CONFIG_HOME`,
     are not run, though an ignore file it names still counts, so it can hide untracked
-    files. The filters in `~/.gitconfig` do run, on that `PATH` and without the session's
+    files. The filters in `~/.gitconfig` and `~/.config/git/config` do run, whichever
+    variable names those files, on that `PATH` and without the session's
     other variables, so one that needs more can fail; when a tracked file has one, the
     message says the result may be off. One set as `required` that cannot run makes the
     check NOT PERFORMED. Settings that only
