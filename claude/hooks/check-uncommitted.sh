@@ -51,6 +51,9 @@ REPO_NAME=$(basename "$REPO_ROOT")
 # settings can set this session's: a filter from GIT_CONFIG_GLOBAL or XDG_CONFIG_HOME is
 # not run, as if the repository had set it, while the settings below count from there too.
 # HOME is still the session's; settings entries that start hooks by ~ follow it as well.
+# The user's own filters do run, but on the PATH above and without the session's other
+# variables, so one that needs those can fail. The message says so when a file counted as
+# modified has such a filter.
 SETTINGS='^(core\.(autocrlf|eol|filemode|ignorecase|symlinks|precomposeunicode|trustctime|checkstat|excludesfile|attributesfile|sparsecheckout|usereplacerefs)|sparse\.expectfilesoutsideofpatterns|status\.(showuntrackedfiles|renames|renamelimit)|diff\.(renames|renamelimit))$'
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/claude-check-uncommitted"  # the markers
@@ -74,24 +77,26 @@ private_git() {
 
 # Not in TMPDIR or XDG_STATE_HOME, not even when this folder cannot be written: a session
 # can point those where sandboxed commands write, and one still running could then change
-# the config here before git reads it. With this folder inside the repository, as when a
-# home folder is one, a folder there would count as a change, so it goes in the
-# repository's git folder, which status never looks in.
+# the config here before git reads it.
 make_workdir() {
-  local above parent
+  local parent
   mkdir -p "$PRIVATE_DIR" && parent=$(cd -P "$PRIVATE_DIR" && pwd) || return 1
-  above=$parent
-  # Compared as folders, not names: a volume can ignore letter case.
+  mktemp -d "$parent/check-uncommitted.XXXXXX"
+}
+
+# With that folder inside the repository, as when a home folder is one, it would count as
+# a change, so status is told to skip it. Sets SKIP.
+skip_own_folder() {
+  local above=${WORKDIR%/*} inside=''
   while [[ -n "$above" ]]; do
+    # Compared as folders, not names: a volume can ignore letter case.
     if [[ "$above" -ef "$REPO_ROOT" ]]; then
-      above=$(repo_path --git-dir) || return 1
-      # Not a path from a git that is too old, which prepare reports.
-      [[ "$above" != /* ]] || parent=$above
-      break
+      SKIP=(-- ":(top,exclude,literal,icase)${inside#/}")
+      return
     fi
+    inside="/${above##*/}$inside"
     above=${above%/*}
   done
-  mktemp -d "$parent/check-uncommitted.XXXXXX"
 }
 
 prepare() {
@@ -145,7 +150,7 @@ prepare() {
 # ignore-submodules=dirty: a submodule at another commit is reported, but git does not
 # run status inside it, which would read that repository's config.
 private_status() {
-  private_git status --porcelain -z --ignore-submodules=dirty "$@" >"$WORKDIR/status" 2>"$WORKDIR/err"
+  private_git status --porcelain -z --ignore-submodules=dirty "$@" "${SKIP[@]}" >"$WORKDIR/status" 2>"$WORKDIR/err"
 }
 
 # Reads .gitmodules where git 2.39.5 does: not at all in a merge conflict, else the file,
@@ -164,14 +169,24 @@ modules_config() {
   fi 2>/dev/null
 }
 
+# The paths of the submodules in the index, one to a line, quoted since a path can hold a
+# line break. Line breaks and NULs change places for grep, which reads lines.
+submodules() {
+  local entry
+  private_git ls-files -s -z >"$WORKDIR/entries" 2>"$WORKDIR/err" || return 1
+  LC_ALL=C tr '\n\0' '\0\n' <"$WORKDIR/entries" | LC_ALL=C grep -a '^160000 ' | LC_ALL=C tr '\n\0' '\0\n' \
+    | while IFS= read -r -d '' entry; do printf '%q\n' "${entry#*$'\t'}"; done
+}
+
 # ignored_submodule PATH: PATH is a submodule whose changes git would not report here
 # (`ignore = all`), which the option above overrides. The first of these
 # that is set decides, as it does for git 2.39.5: its ignore in the config, its ignore in
 # .gitmodules, diff.ignoreSubmodules.
 ignored_submodule() {
-  local entry ignore='' name=''
+  local entry ignore='' name='' quoted
+  printf -v quoted '%q' "$1"
   # Matched here, not by asking git: this runs for every changed file.
-  [[ $'\n'"$SUBMODULES"$'\n' == *$'\t'"$1"$'\n'* ]] || return 1
+  [[ $'\n'"$SUBMODULES"$'\n' == *$'\n'"$quoted"$'\n'* ]] || return 1
   while IFS= read -r -d '' entry; do
     [[ "${entry#*$'\n'}" != "$1" ]] || name=${entry%%$'\n'*}
   done < <(modules_config -z --get-regexp '^submodule\..*\.path$')
@@ -184,42 +199,62 @@ ignored_submodule() {
 }
 
 # Sets TRACKED and UNTRACKED from the status file. A submodule's staged move counts, as
-# it does for git whatever `ignore` says.
+# it does for git whatever `ignore` says. Lists the files changed since they were staged.
 count_changes() {
   local entry
   while IFS= read -r -d '' entry; do
     case $entry in
       '?? '*) UNTRACKED=$((UNTRACKED + 1)); continue ;;
       ' '[MDT]' '*) [[ -n "$SUBMODULES" ]] && ignored_submodule "${entry:3}" && continue ;;
+    esac
+    [[ "${entry:1:1}" != M ]] || printf '%s\0' "${entry:3}" >&3
+    case $entry in
       # The name it had before follows as an entry of its own.
       R*|C*|?R*|?C*) IFS= read -r -d '' entry ;;
     esac
     TRACKED=$((TRACKED + 1))
-  done < "$WORKDIR/status"
+  done < "$WORKDIR/status" 3>"$WORKDIR/changed"
+}
+
+# Whether one of the files count_changes listed goes through a filter the status ran.
+filtered_change() {
+  local value last=''
+  while IFS= read -r -d '' _ && IFS= read -r -d '' _ && IFS= read -r -d '' value; do
+    [[ "$value" != "$last" ]] || continue
+    last=$value
+    [[ ! "$value" =~ ^(unspecified|unset|set)$ ]] || continue
+    ! private_git config --get "filter.$value.clean" >/dev/null || return 0
+    ! private_git config --get "filter.$value.process" >/dev/null || return 0
+  done < <(private_git check-attr -z --stdin filter <"$WORKDIR/changed" 2>/dev/null)
+  return 1
 }
 
 # The filters a git would run, given how to call it: the last value of each key, since
-# one set globally and again for the repository is listed twice.
+# one set globally and again for the repository is listed twice. Quoted, to be one to a line.
 filters() {
-  "$@" config -z --get-regexp '^filter\..*\.(clean|process)$' | LC_ALL=C tr '\n\0' '\t\n' \
+  local entry key
+  "$@" config -z --get-regexp '^filter\..*\.(clean|process)$' \
+    | while IFS= read -r -d '' entry; do key=${entry%%$'\n'*}; printf '%q\t%q\n' "$key" "${entry#"$key"}"; done \
     | LC_ALL=C awk -F '\t' '{ last[$1] = $0 } END { for (key in last) print last[key] }' | LC_ALL=C sort
 }
 
-PROBLEM='' SUBMODULES='' OWN_FILTERS='' TRACKED=0 UNTRACKED=0
+PROBLEM='' SUBMODULES='' FILTERS='' SKIP=() TRACKED=0 UNTRACKED=0
 if ! WORKDIR=$(make_workdir 2>/dev/null); then
   PROBLEM="could not make a folder in ~/.local/state/claude-check-uncommitted"
-elif ! prepare 2>"$WORKDIR/err"; then
+elif skip_own_folder; ! prepare 2>"$WORKDIR/err"; then
   PROBLEM="could not read the repository"
 # Again without renames: in a partial clone, comparing for one can need a file that was
 # never fetched. The rename then counts as two changes.
 elif ! private_status && ! private_status --no-renames; then
   PROBLEM="git status failed"
-elif ! SUBMODULES=$(private_git ls-files -s -z 2>"$WORKDIR/err" | LC_ALL=C tr '\0' '\n' | LC_ALL=C grep '^160000 '; exit "${PIPESTATUS[0]}"); then
+elif ! SUBMODULES=$(submodules); then
   PROBLEM="git ls-files failed"
 else
   count_changes
   if [[ "$(filters git -C "$REPO_ROOT")" != "$(filters private_git)" ]]; then
-    OWN_FILTERS=1
+    FILTERS="filters this repository or session sets were not run"
+  elif filtered_change; then
+    FILTERS="a filter ran without this session's PATH and environment"
   fi
 fi
 if [[ -n "$PROBLEM" && -n "$WORKDIR" && -s "$WORKDIR/err" ]]; then
@@ -245,11 +280,11 @@ elif [[ $((TRACKED + UNTRACKED)) -gt 0 ]]; then
   JOINED=$(printf "%s, " "${PARTS[@]}")
   JOINED=${JOINED%, }
   MESSAGE="UNCOMMITTED CHANGES in $REPO_NAME: $JOINED${SUBMODULES:+ (files inside submodules not checked)}"
-  MESSAGE+=${OWN_FILTERS:+" (this repository's own filters were not run, so the count may be off)"}
-elif [[ -n "$SUBMODULES$OWN_FILTERS" ]]; then
+  MESSAGE+=${FILTERS:+" ($FILTERS, so the count may be off)"}
+elif [[ -n "$SUBMODULES$FILTERS" ]]; then
   KIND=limits
   MESSAGE="no uncommitted changes found in $REPO_NAME${SUBMODULES:+ (files inside submodules not checked)}"
-  MESSAGE+=${OWN_FILTERS:+" (this repository's own filters were not run, so one may be missed)"}
+  MESSAGE+=${FILTERS:+" ($FILTERS, so one may be missed)"}
 else
   KIND=
 fi
