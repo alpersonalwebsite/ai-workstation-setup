@@ -7,8 +7,8 @@ unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
 # Warn-only: never blocks the stop. Silent when clean, when cwd is not a git
 # repo, or when the repo root cannot be resolved (e.g. corrupted repo, perms). When
 # the root resolves and the changes cannot be read, it says so.
-# In a repo with submodules or filters of its own, a clean result says what it does not
-# cover, once per session.
+# In a repo with submodules or files that go through a filter, a clean result says what it
+# does not cover, once per session.
 #
 # ONCE PER REPO PER SESSION. Stop fires after every reply, so the same line would
 # otherwise follow each one while work is under way. A marker file per kind of message
@@ -17,8 +17,9 @@ unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
 # commit and new edits within one reply leave no clean stop, so they are not). With no
 # usable session id, or nowhere to write the marker, it warns every time rather than never.
 #
-# -p on the first line: bash then ignores BASH_ENV and functions the environment exports,
-# such as one named git.
+# -p on the first line: run by its path, bash then ignores BASH_ENV and functions the
+# environment exports, such as one named git. The settings entry names bash itself, so there
+# its `env -i` drops them.
 
 INPUT=$(cat)
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
@@ -52,8 +53,8 @@ REPO_NAME=$(basename "$REPO_ROOT")
 # not run, as if the repository had set it, while the settings below count from there too.
 # HOME is still the session's; settings entries that start hooks by ~ follow it as well.
 # The user's own filters do run, but on the PATH above and without the session's other
-# variables, so one that needs those can fail. The message says so when a tracked file has
-# such a filter.
+# variables, so one that needs those can fail. Which ones do cannot be told from here, so the
+# message says so whenever a tracked file has such a filter, git-lfs included.
 SETTINGS='^(core\.(autocrlf|eol|filemode|ignorecase|symlinks|precomposeunicode|trustctime|checkstat|excludesfile|attributesfile|sparsecheckout|usereplacerefs)|sparse\.expectfilesoutsideofpatterns|status\.(showuntrackedfiles|renames|renamelimit)|diff\.(renames|renamelimit))$'
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/claude-check-uncommitted"  # the markers
@@ -213,17 +214,13 @@ count_changes() {
   done < "$WORKDIR/status"
 }
 
-# Whether a tracked file goes through one of the filters the status runs. Each name is
-# looked up once: a repository can name one that is not set up for thousands of files.
+# Whether a tracked file goes through one of the filters the status runs. No git call per
+# name: a repository can name thousands that are not set up.
 uses_filter() {
-  local value
-  while IFS= read -r value; do
-    [[ ! "$value" =~ ^(unspecified|unset|set)$ ]] || continue
-    ! private_git config --get "filter.$value.clean" >/dev/null || return 0
-    ! private_git config --get "filter.$value.process" >/dev/null || return 0
-  done < <(private_git ls-files -z | private_git check-attr -z --stdin filter 2>/dev/null \
-    | LC_ALL=C tr '\n\0' '\0\n' | LC_ALL=C awk 'NR % 3 == 0 && !seen[$0]++')
-  return 1
+  LC_ALL=C grep -qxFf <(private_git config --name-only --get-regexp '^filter\..*\.(clean|process)$' \
+      | sed 's/^filter\.//; s/\.[a-z]*$//') \
+    <(private_git ls-files -z | private_git check-attr -z --stdin filter 2>/dev/null \
+      | LC_ALL=C tr '\n\0' '\0\n' | LC_ALL=C awk 'NR % 3 == 0 && !/^(unspecified|unset|set)$/')
 }
 
 # The filters a git would run, given how to call it: the last value of each key, since
