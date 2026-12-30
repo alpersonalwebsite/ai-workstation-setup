@@ -112,27 +112,37 @@ skip_own_folder() {
   done
 }
 
-# Gives the git folder the filters that both the user's own config files and the session's
-# git set, to the same command. The user's are the ones git reads, without the session's
-# variables, as system or global: read where the repository is, for an includeIf for its folder
-# or its remote, but none that the repository sets or includes counts as those. Sets
-# SET, the session's, RUN, the ones copied, and MISSING, the commands in SET that were not.
+# Gives the git folder the session's filters, but for the commands that are not the user's
+# own. The user's are the ones git reads, without the session's variables, as system or
+# global: read where the repository is, for an includeIf for its folder or its remote, but
+# none that the repository sets or includes counts as those. An empty command is copied
+# whoever set it: it starts nothing, and turns off one set elsewhere. Sets RUN, the commands
+# copied, and MISSING, the ones left out.
 copy_filters() {
-  local entry name line value scope command required=()
-  SET=$(filters git -C "$REPO_ROOT")
+  local scope entry name line value command session own='' required=()
+  session=$'\n'$(filters git -C "$REPO_ROOT")$'\n'
   while IFS= read -r -d '' scope && IFS= read -r -d '' entry; do
-    [[ "$scope" == system || "$scope" == global ]] || continue
+    name=${entry%%$'\n'*}
+    [[ "$scope" != system && "$scope" != global ]] || printf -v own '%s\n%q\t%q' "$own" "$name" "${entry#"$name"}"
+  done < <(clean_env git -C "$REPO_ROOT" config --show-scope -z --get-regexp "$FILTERS_SET")
+  while IFS= read -r -d '' entry; do
     name=${entry%%$'\n'*} value=${entry#*$'\n'}
     [[ "$entry" == *$'\n'* ]] || value=true
     printf -v line '%q\t%q' "$name" "${entry#"$name"}"
-    [[ $'\n'"$SET"$'\n' == *$'\n'"$line"$'\n'* ]] || continue
-    RUN+=$line$'\n'
+    # Set again later, so not the value git uses.
+    [[ "$session" == *$'\n'"$line"$'\n'* ]] || continue
     if [[ "$name" == *.required ]]; then required+=("$name" "$value"); continue; fi
-    # Git calls in the filter read the user's config, which this git is told to leave out.
-    [[ -z "$value" ]] || value="unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL; $value"
+    if [[ -n "$value" ]]; then
+      # Git never runs a clean command beside a process command, not even an empty one.
+      printf -v command '%q\t' "${name%.*}.process"
+      [[ "$name" == *.process || "$session" != *$'\n'"$command"* ]] || continue
+      if [[ "$own"$'\n' != *$'\n'"$line"$'\n'* ]]; then MISSING+=$line$'\n'; continue; fi
+      RUN+=$line$'\n'
+      # Git calls in the filter read the user's config, which this git is told to leave out.
+      value="unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL; $value"
+    fi
     git config --file "$WORKDIR/.git/config" --replace-all "$name" "$value" || return 1
-  done < <(clean_env git -C "$REPO_ROOT" config --show-scope -z --get-regexp "$FILTERS_SET")
-  MISSING=$(comm -23 <(printf '%s\n' "$SET") <(sort <<<"$RUN") | grep -v $'^[^\t]*\\.required\t')
+  done < <(git -C "$REPO_ROOT" config -z --get-regexp "$FILTERS_SET")
   # Git fails on a required filter with no command, so one whose command was left out is not.
   while [[ ${#required[@]} -gt 0 ]]; do
     name=${required[0]} value=${required[1]} required=("${required[@]:2}")
@@ -273,11 +283,8 @@ used_filters() {
     | tr '\n\0' '\0\n' | awk 'NR % 3 == 0 && !/^(unspecified|unset|set)$/' | sort -u \
     | while IFS= read -r name; do printf '%q\n' "filter.$name.clean" "filter.$name.process"; done
 }
-# uses LIST: a tracked file goes through one of the filters in LIST. One set to an empty
-# command, a line break alone here, is none to git.
-uses() {
-  [[ -n "$1" && -n "$USED" ]] && grep -qxFf <(grep -v $'\t\\$\'\\\\n\'$' <<<"$1" | cut -f1) <<<"$USED"
-}
+# uses LIST: a tracked file goes through one of the filters in LIST, which ends in a line break.
+uses() { [[ -n "$1" && -n "$USED" ]] && grep -qxFf <(cut -f1 <<<"${1%$'\n'}") <<<"$USED"; }
 
 # The filters a git would run, given how to call it: the last value of each key, since
 # one set globally and again for the repository is listed twice. Quoted, to be one to a line.
@@ -288,7 +295,7 @@ filters() {
     | awk -F '\t' '{ last[$1] = $0 } END { for (key in last) print last[key] }' | sort
 }
 
-PROBLEM='' SUBMODULES='' FILTERS='' SET='' RUN='' MISSING='' USED='' SKIP=() TRACKED=0 UNTRACKED=0
+PROBLEM='' SUBMODULES='' FILTERS='' RUN='' MISSING='' USED='' SKIP=() TRACKED=0 UNTRACKED=0
 if ! WORKDIR=$(make_workdir 2>/dev/null); then
   PROBLEM="could not make a folder in ~/.local/state/claude-check-uncommitted"
 elif skip_own_folder; ! prepare 2>"$WORKDIR/err"; then
