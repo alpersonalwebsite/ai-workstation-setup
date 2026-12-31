@@ -120,20 +120,24 @@ escaped() {
   ESCAPED=${ESCAPED//"$break"/"${slash}n"}
 }
 
-# Prints a setting as the lines of a config file. Not left to git, which would have to be
-# started for each one: a repository can set thousands.
+# config_lines ENTRY: prints one as `git config -z` gives it, the key, a line break and the
+# value, as the lines of a config file. A key written with no value has no line break, and is
+# printed without one too: git takes some of those for true and fails on others. Not left to
+# git, which would have to be started for each one: a repository can set thousands.
 config_lines() {
-  local section=${1%%.*} name=${1#*.}
+  local key=${1%%$'\n'*} section name
+  section=${key%%.*} name=${key#*.}
   if [[ "$name" == *.* ]]; then escaped "${name%.*}"; section+=" \"$ESCAPED\""; fi
-  escaped "$2"
-  printf '[%s]\n\t%s = "%s"\n' "$section" "${name##*.}" "$ESCAPED"
+  printf '[%s]\n\t%s' "$section" "${name##*.}"
+  if [[ "$1" == *$'\n'* ]]; then escaped "${1#*$'\n'}"; printf ' = "%s"' "$ESCAPED"; fi
+  echo
 }
 
-# filter_line ENTRY: the filter, which of its settings, whether that is empty, and the
-# value, quoted to be one line.
+# filter_line ENTRY: the filter, which of its settings, whether that is empty or has no
+# value, and the value, quoted to be one line.
 filter_line() {
   local name=${1%%$'\n'*} empty=''
-  [[ "$1" != "$name"$'\n' ]] || empty=empty
+  case $1 in "$name"$'\n') empty=empty ;; "$name") empty=novalue ;; esac
   printf '%q\t%s\t%s\t%q\n' "${name%.*}" "${name##*.}" "$empty" "${1#"$name"}"
 }
 
@@ -144,7 +148,7 @@ filter_line() {
 # whoever set it: it starts nothing, and turns off one set elsewhere. Sets RUN, the commands
 # copied, and MISSING, the ones left out.
 copy_filters() {
-  local scope entry name value verdict
+  local scope entry name verdict
   clean_env git -C "$REPO_ROOT" config --show-scope -z --get-regexp "$FILTERS_SET" \
     | while IFS= read -r -d '' scope && IFS= read -r -d '' entry; do
         [[ "$scope" != system && "$scope" != global ]] || filter_line "$entry"
@@ -153,14 +157,16 @@ copy_filters() {
   while IFS= read -r -d '' entry; do filter_line "$entry"; done < "$WORKDIR/filters" > "$WORKDIR/session"
   # What to do with each, in the same order. The last value of a setting is the one git uses,
   # and git never runs a clean command beside a process command, not even an empty one. It
-  # fails on a required filter with no command, so one whose command is left out is not.
+  # fails on a required filter with no command, so one whose command is left out is not. It
+  # also fails on a command written with no value, even one set again later, so those stay.
   awk -F '\t' '
     reading == "own" { own[$0]; next }
     { line[++count] = $0; last[$1 FS $2] = count }
     END {
       for (i = 1; i <= count; i++) {
         split(line[i], part, FS)
-        if (last[part[1] FS part[2]] != i) verdict[i] = "skip"
+        if (part[2] != "required" && part[3] == "novalue") verdict[i] = "copy"
+        else if (last[part[1] FS part[2]] != i) verdict[i] = "skip"
         else if (part[2] == "required" || part[3] != "") verdict[i] = "copy"
         else if (part[2] == "clean" && (part[1] FS "process") in last) verdict[i] = "skip"
         else if (line[i] in own) verdict[i] = "run"
@@ -172,17 +178,16 @@ copy_filters() {
       }
     }' reading=own "$WORKDIR/own" reading=session "$WORKDIR/session" > "$WORKDIR/verdicts" || return 1
   while IFS= read -r -d '' entry && IFS= read -r verdict <&3; do
-    name=${entry%%$'\n'*} value=${entry#*$'\n'}
-    [[ "$entry" == *$'\n'* ]] || value=true
+    name=${entry%%$'\n'*}
     case $verdict in
       skip) continue ;;
       missing) printf -v MISSING '%s%q\n' "$MISSING" "$name"; continue ;;
       run)
         printf -v RUN '%s%q\n' "$RUN" "$name"
         # Git calls in the filter read the user's config, which this git is told to leave out.
-        value="unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL; $value" ;;
+        entry="$name"$'\n'"unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL; ${entry#*$'\n'}" ;;
     esac
-    config_lines "$name" "$value"
+    config_lines "$entry"
   done < "$WORKDIR/filters" 3< "$WORKDIR/verdicts" >> "$WORKDIR/.git/config"
 }
 
@@ -209,7 +214,8 @@ prepare() {
     && printf '%s\n' "$config" > "$WORKDIR/.git/config" || return 1
   if head=$(repo_path --verify -q HEAD); then
     printf '%s\n' "$head" > "$WORKDIR/.git/HEAD" || return 1
-  elif [[ $? -ne 1 ]]; then return 1  # 1 is a repository with no commit yet, more is a failure
+  # 1 is no commit yet, which git status too takes a damaged branch file for. More is a failure.
+  elif [[ $? -ne 1 ]]; then return 1
   fi
   # Written by hand: update-ref refuses a replacement a partial clone never fetched.
   mkdir -p "$WORKDIR/.git/info" "$WORKDIR/.git/refs/replace" || return 1
@@ -222,12 +228,7 @@ prepare() {
     [[ ! -f "$from" ]] || cp "$from" "$WORKDIR/.git/info/$file" || return 1
   done
   # Read where the repository is, so a global includeIf for its folder still counts.
-  # Each entry is the key, a line break and the value; the last of a key wins. A key
-  # written with no value has no line break, and means true.
-  while IFS= read -r -d '' setting; do
-    [[ "$setting" == *$'\n'* ]] || setting+=$'\n'true
-    config_lines "${setting%%$'\n'*}" "${setting#*$'\n'}"
-  done < <(git -C "$REPO_ROOT" config -z --get-regexp "$SETTINGS") >> "$WORKDIR/.git/config"
+  while IFS= read -r -d '' setting; do config_lines "$setting"; done < <(git -C "$REPO_ROOT" config -z --get-regexp "$SETTINGS") >> "$WORKDIR/.git/config"
   # Git reads these two there with no setting naming them.
   if [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
     for setting in excludesFile:ignore attributesFile:attributes; do
