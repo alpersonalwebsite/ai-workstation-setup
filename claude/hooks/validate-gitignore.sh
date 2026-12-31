@@ -108,6 +108,13 @@ cleanup_probe() {
   rm -rf "$PROBE_DIR"
 }
 
+# Git in the probe directory, with no config or template from anywhere else. Git before
+# 2.32 does not know GIT_CONFIG_GLOBAL, so HOME and XDG_CONFIG_HOME hide the user's too.
+probe_git() (
+  unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_TEMPLATE_DIR
+  HOME="$PROBE_DIR" XDG_CONFIG_HOME="$PROBE_DIR" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -C "$PROBE_DIR" "$@"
+)
+
 if [[ -f "$ROOT/.gitignore" ]]; then
   # ASK GIT WHAT IS ACTUALLY IGNORED. Do not grep the .gitignore text.
   #
@@ -134,9 +141,7 @@ if [[ -f "$ROOT/.gitignore" ]]; then
     WARNINGS+=("gitignore coverage NOT CHECKED (git or mktemp unavailable)")
   elif ! PROBE_DIR=$(make_dir gitignore-probe 2>/dev/null); then
     WARNINGS+=("gitignore coverage NOT CHECKED (could not make a folder in ~/.local/state/claude-validate-gitignore)")
-  # Git before 2.32 does not know GIT_CONFIG_GLOBAL, so it finds no other file either.
-  elif ! HOME="$PROBE_DIR" XDG_CONFIG_HOME="$PROBE_DIR" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-            git -C "$PROBE_DIR" init -q . >/dev/null 2>&1 \
+  elif ! probe_git init -q --template= . >/dev/null 2>&1 \
      || ! cp "$ROOT/.gitignore" "$PROBE_DIR/.gitignore" 2>/dev/null; then
     WARNINGS+=("gitignore coverage NOT CHECKED (could not copy .gitignore into a new repository)")
     cleanup_probe
@@ -156,9 +161,7 @@ if [[ -f "$ROOT/.gitignore" ]]; then
     # ignored. `-c init.templateDir=` also blocks it, but only that one vector,
     # where the environment blocks whatever else global config could do at init time.
     probe() {
-      HOME="$PROBE_DIR" XDG_CONFIG_HOME="$PROBE_DIR" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-        git -C "$PROBE_DIR" -c core.excludesFile=/dev/null \
-            check-ignore -q --no-index -- "$1" 2>/dev/null
+      probe_git -c core.excludesFile=/dev/null check-ignore -q --no-index -- "$1" 2>/dev/null
     }
     # `check-ignore -q` returns 1 for "not ignored" AND for a negation match, which
     # is the wanted answer in both cases. Note -v would return 0 on a negation and

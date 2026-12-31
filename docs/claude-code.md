@@ -352,7 +352,10 @@ does not match what you asked for, or the manual-only flag described below.
     makes the check NOT PERFORMED. An ignore file named in another config still counts,
     so a project's settings can hide untracked files that way. Settings that only
     shape the answer (line endings, file mode, excludes, sparse checkout) are
-    carried over. Changed files inside a submodule are not looked at, and it says
+    carried over, unless the session gives them to git in `GIT_CONFIG_COUNT`: the entry
+    passes the hook only how many there are, and the message says they were not read.
+    (`GIT_CONFIG_PARAMETERS`, where git keeps its own `-c` options, is dropped with no
+    message.) Changed files inside a submodule are not looked at, and it says
     so. A filter set only for that repo or by the session is not run either, so a file
     that goes through it can show as modified when it is not, or the other way round; the
     message says that too. A clean repo with submodules, or with files a filter handles, gets one line per session saying what was not

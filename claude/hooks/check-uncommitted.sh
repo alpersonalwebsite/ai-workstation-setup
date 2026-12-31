@@ -57,8 +57,10 @@ export LC_ALL=C
 #
 # The git that does this gets an environment of its own as well, since a project's
 # settings can set this session's. And it reads no config but its own, which gets what the
-# session's git has: the settings below, wherever they are set, and the filters that the
-# user's own config files set to the same command. Any other filter is not run.
+# session's git has: the settings below, and the filters that the user's own config files set
+# to the same command. Any other filter is not run. Settings the session gives git in
+# GIT_CONFIG_COUNT stop at the settings entry, which passes on only how many there are, as
+# SESSION_GIT_CONFIG_COUNT, so that the message can say they were not read.
 # HOME is still the session's; settings entries that start hooks by ~ follow it as well.
 # The user's own filters do run, but on the PATH above and without the session's other
 # variables, so one that needs those can fail. Which ones do cannot be told from here, so the
@@ -101,14 +103,15 @@ skip_own_folder() {
   local above=${WORKDIR%/*} inside='' icase=''
   # Only where the volume ignores letter case: elsewhere another spelling is another folder.
   [[ "$above/CHECK-UNCOMMITTED.${WORKDIR##*.}" -ef "$WORKDIR" ]] && icase=,icase
-  while [[ -n "$above" ]]; do
+  while :; do
     # Compared as folders, not names: a volume can ignore letter case.
-    if [[ "$above" -ef "$REPO_ROOT" ]]; then
+    if [[ "${above:-/}" -ef "$REPO_ROOT" ]]; then
       # A repository at the markers' folder itself: naming it would leave everything out.
       inside=${inside:-/${WORKDIR##*/}}
       SKIP=(-- ":(top,exclude,literal$icase)${inside#/}")
       return
     fi
+    [[ -n "$above" ]] || return 0
     inside="/${above##*/}$inside"
     above=${above%/*}
   done
@@ -326,7 +329,7 @@ used_filters() (
 # uses LIST: a tracked file goes through one of the filters in LIST, which ends in a line break.
 uses() { [[ -n "$1" && -n "$USED" ]] && grep -qxFf <(printf '%s' "$1") <<<"$USED"; }
 
-PROBLEM='' SUBMODULES='' FILTERS='' RUN='' MISSING='' USED='' SKIP=() TRACKED=0 UNTRACKED=0
+PROBLEM='' SUBMODULES='' DOUBTS='' RUN='' MISSING='' USED='' SKIP=() TRACKED=0 UNTRACKED=0
 if ! WORKDIR=$(make_workdir 2>/dev/null); then
   PROBLEM="could not make a folder in ~/.local/state/claude-check-uncommitted"
 elif skip_own_folder; ! prepare 2>"$WORKDIR/err"; then
@@ -342,9 +345,12 @@ else
   if [[ -n "$MISSING$RUN" ]] && ! USED=$(used_filters); then
     PROBLEM="git check-attr failed"
   elif uses "$MISSING"; then
-    FILTERS="filters this repository or session sets were not run"
+    DOUBTS="filters this repository or session sets were not run"
   elif uses "$RUN"; then
-    FILTERS="filters here run without this session's PATH and environment"
+    DOUBTS="filters here run without this session's PATH and environment"
+  fi
+  if [[ "${SESSION_GIT_CONFIG_COUNT-}" =~ [^0] ]]; then
+    DOUBTS+="${DOUBTS:+ and }settings this session passes to git were not read"
   fi
 fi
 if [[ -n "$SESSION_HAS_LC_ALL" ]]; then LC_ALL=$SESSION_LC_ALL; else unset LC_ALL; fi
@@ -371,11 +377,11 @@ elif [[ $((TRACKED + UNTRACKED)) -gt 0 ]]; then
   JOINED=$(printf "%s, " "${PARTS[@]}")
   JOINED=${JOINED%, }
   MESSAGE="UNCOMMITTED CHANGES in $REPO_NAME: $JOINED${SUBMODULES:+ (files inside submodules not checked)}"
-  MESSAGE+=${FILTERS:+" ($FILTERS, so the count may be off)"}
-elif [[ -n "$SUBMODULES$FILTERS" ]]; then
+  MESSAGE+=${DOUBTS:+" ($DOUBTS, so the count may be off)"}
+elif [[ -n "$SUBMODULES$DOUBTS" ]]; then
   KIND=limits
   MESSAGE="no uncommitted changes found in $REPO_NAME${SUBMODULES:+ (files inside submodules not checked)}"
-  MESSAGE+=${FILTERS:+" ($FILTERS, so one may be missed)"}
+  MESSAGE+=${DOUBTS:+" ($DOUBTS, so one may be missed)"}
 else
   KIND=
 fi
