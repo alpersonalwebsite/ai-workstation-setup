@@ -362,9 +362,9 @@ does not match what you asked for, or the manual-only flag described below.
     checked. When git opens the repo but cannot read its changes (a corrupt index, for
     example), it says the check was NOT PERFORMED and why, and again only after a stop
     where the check worked; a repo git cannot open at all (no `HEAD`, a config that does
-    not parse) gets no message, unless the session gives git settings in
-    `GIT_CONFIG_COUNT`: one of those can be what opens it (`safe.directory`, for a repo
-    another user owns), so then it says NOT PERFORMED too. When that folder cannot
+    not parse) gets no message. Neither does one git refuses because another user owns it,
+    unless the session gives git settings in `GIT_CONFIG_COUNT`: a `safe.directory` there
+    might have allowed it, so then it says NOT PERFORMED too. When that folder cannot
     be written, it says so at every stop, since the markers go there too.
     It needs a git whose `rev-parse` has `--path-format` and `--show-object-format`
     (2.31 or later) and which knows `GIT_CONFIG_GLOBAL` (2.32 or later, both by git's

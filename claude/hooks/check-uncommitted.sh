@@ -11,9 +11,9 @@ unset GIT_TRACE GIT_TRACE_CURL GIT_TRACE_FSMONITOR GIT_TRACE_PACKET GIT_TRACE_PA
   GIT_TRACE_PACK_ACCESS GIT_TRACE_PERFORMANCE GIT_TRACE_REFS GIT_TRACE_SETUP GIT_TRACE_SHALLOW
 # Stop hook: warn when Claude finishes with uncommitted changes in the working tree.
 # Warn-only: never blocks the stop. Silent when clean, when cwd is not a git
-# repo, or when the repo root cannot be resolved (e.g. corrupted repo, perms), unless the
-# session gives git settings that might have resolved it. When the root resolves and the
-# changes cannot be read, it says so.
+# repo, or when the repo root cannot be resolved (e.g. corrupted repo, perms), unless git
+# refuses it as another user's and the session gives git settings, which might have allowed
+# it. When the root resolves and the changes cannot be read, it says so.
 # In a repo with submodules or files that go through a filter, a clean result says what it
 # does not cover, once per session.
 #
@@ -34,16 +34,16 @@ SESSION=$(echo "$INPUT" | jq -r '.session_id // empty')
 
 [[ -z "$CWD" ]] && exit 0
 
-# Skip if not a git repo. A repository git refuses can be one it opens with the settings the
-# session gives it, such as safe.directory, which do not reach this hook (see below), so
-# then it says why.
+# Skip if not a git repo. One git refuses because another user owns it can be one the session
+# allows, with a safe.directory that does not reach this hook (see below), so then it says
+# why.
 UNREAD=''
 # What failed, from the errors on stdin: a warning before it is not the reason.
 first_error() {
   LC_ALL=C awk '!/^(warning|hint): / { print; found = 1; exit } !first { first = $0 } END { if (!found) print first }'
 }
 if ! REASON=$(LC_ALL=C git -C "$CWD" rev-parse --git-dir 2>&1 >/dev/null); then
-  [[ "${SESSION_GIT_CONFIG_COUNT-}" =~ [^0] && "$REASON" != *"not a git repository"* ]] || exit 0
+  [[ "${SESSION_GIT_CONFIG_COUNT-}" =~ [^0] && "$REASON" == *"dubious ownership"* ]] || exit 0
   REASON=$(first_error <<<"$REASON")
   UNREAD="settings this session passes to git were not read, and without them: ${REASON:0:200}"
   REPO_ROOT=$CWD
@@ -324,11 +324,12 @@ count_changes() {
 # per name: a repository can name thousands that are not set up. In a subshell, so the
 # option is its own: a failure of either git call must not read as no filter used.
 # `set`, `unset` and `unspecified` stay in: git prints them for a file with no filter
-# named, and also for one whose filter has that name.
+# named, and also for one whose filter has that name. A line break in a path becomes a space,
+# not a NUL, where some awks (busybox's) end the line.
 used_filters() (
   set -o pipefail
   { private_git ls-files -z | private_git check-attr -z --stdin filter; } 2>"$WORKDIR/err" \
-    | tr '\n\0' '\0\n' | awk 'NR % 3 == 0' | sort -u \
+    | tr '\n\0' ' \n' | awk 'NR % 3 == 0' | sort -u \
     | while IFS= read -r name; do printf '%q\n' "filter.$name.clean" "filter.$name.process"; done
 )
 # uses LIST: a tracked file goes through one of the filters in LIST, which ends in a line break.
