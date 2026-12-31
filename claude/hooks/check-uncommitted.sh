@@ -98,13 +98,15 @@ make_workdir() {
 # With that folder inside the repository, as when a home folder is one, it would count as
 # a change, so status is told to skip it. Sets SKIP.
 skip_own_folder() {
-  local above=${WORKDIR%/*} inside=''
+  local above=${WORKDIR%/*} inside='' icase=''
+  # Only where the volume ignores letter case: elsewhere another spelling is another folder.
+  [[ "$above/CHECK-UNCOMMITTED.${WORKDIR##*.}" -ef "$WORKDIR" ]] && icase=,icase
   while [[ -n "$above" ]]; do
     # Compared as folders, not names: a volume can ignore letter case.
     if [[ "$above" -ef "$REPO_ROOT" ]]; then
       # A repository at the markers' folder itself: naming it would leave everything out.
       inside=${inside:-/${WORKDIR##*/}}
-      SKIP=(-- ":(top,exclude,literal,icase)${inside#/}")
+      SKIP=(-- ":(top,exclude,literal$icase)${inside#/}")
       return
     fi
     inside="/${above##*/}$inside"
@@ -313,10 +315,12 @@ count_changes() {
 # The commands of the filters that tracked files go through, as RUN and MISSING name them. No git call
 # per name: a repository can name thousands that are not set up. In a subshell, so the
 # option is its own: a failure of either git call must not read as no filter used.
+# `set`, `unset` and `unspecified` stay in: git prints them for a file with no filter
+# named, and also for one whose filter has that name.
 used_filters() (
   set -o pipefail
   { private_git ls-files -z | private_git check-attr -z --stdin filter; } 2>"$WORKDIR/err" \
-    | tr '\n\0' '\0\n' | awk 'NR % 3 == 0 && !/^(unspecified|unset|set)$/' | sort -u \
+    | tr '\n\0' '\0\n' | awk 'NR % 3 == 0' | sort -u \
     | while IFS= read -r name; do printf '%q\n' "filter.$name.clean" "filter.$name.process"; done
 )
 # uses LIST: a tracked file goes through one of the filters in LIST, which ends in a line break.

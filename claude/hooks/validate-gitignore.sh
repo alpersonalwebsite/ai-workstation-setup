@@ -134,7 +134,8 @@ if [[ -f "$ROOT/.gitignore" ]]; then
     WARNINGS+=("gitignore coverage NOT CHECKED (git or mktemp unavailable)")
   elif ! PROBE_DIR=$(make_dir gitignore-probe 2>/dev/null); then
     WARNINGS+=("gitignore coverage NOT CHECKED (could not make a folder in ~/.local/state/claude-validate-gitignore)")
-  elif ! GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+  # Git before 2.32 does not know GIT_CONFIG_GLOBAL, so it finds no other file either.
+  elif ! HOME="$PROBE_DIR" XDG_CONFIG_HOME="$PROBE_DIR" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
             git -C "$PROBE_DIR" init -q . >/dev/null 2>&1 \
      || ! cp "$ROOT/.gitignore" "$PROBE_DIR/.gitignore" 2>/dev/null; then
     WARNINGS+=("gitignore coverage NOT CHECKED (could not copy .gitignore into a new repository)")
@@ -146,16 +147,16 @@ if [[ -f "$ROOT/.gitignore" ]]; then
     # the repo does not actually have.
     #
     # Guarding only the query is NOT enough, which is why the init above carries the
-    # same pair. A global `init.templateDir` copies its info/exclude into every new
+    # same settings. A global `init.templateDir` copies its info/exclude into every new
     # repository, so an unguarded `git init` plants exclude rules INSIDE the probe
     # .git before any query runs, and no query-side hardening can see past them.
     # Measured with a template holding one line: the probe reported that path
     # ignored; guarding the query alone still reported it ignored; guarding the init
-    # with this pair left the injected line out and the probe reported it not
+    # with the config pair left the injected line out and the probe reported it not
     # ignored. `-c init.templateDir=` also blocks it, but only that one vector,
-    # where the env pair blocks whatever else global config could do at init time.
+    # where the environment blocks whatever else global config could do at init time.
     probe() {
-      GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+      HOME="$PROBE_DIR" XDG_CONFIG_HOME="$PROBE_DIR" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
         git -C "$PROBE_DIR" -c core.excludesFile=/dev/null \
             check-ignore -q --no-index -- "$1" 2>/dev/null
     }

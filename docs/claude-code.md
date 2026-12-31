@@ -314,7 +314,7 @@ does not match what you asked for, or the manual-only flag described below.
     or NOT CHECKED, with the reason, when it cannot write there or cannot get the list, and
     INCOMPLETE when git could read only part of it. It needs a git whose `rev-parse` has `--path-format` and
     `--show-object-format` (2.31 or later, going by git's release notes and own
-    source; run with 2.39.5 only).
+    source; run with 2.39.5 on macOS and 2.53.0 on Linux only).
   - `gitleaks-check.sh` (**PostToolUse** on Write and Edit) runs `gitleaks` on the
     file just written (following it if it is a symlink) and **exits 2** on a hit, which shows the finding (rule and
     line, never the value) to Claude; the write has already happened, so it
@@ -361,7 +361,7 @@ does not match what you asked for, or the manual-only flag described below.
     be written, it says so at every stop, since the markers go there too.
     It needs a git whose `rev-parse` has `--path-format` and `--show-object-format`
     (2.31 or later) and which knows `GIT_CONFIG_GLOBAL` (2.32 or later, both by git's
-    release notes; run with 2.39.5 only); with an older one it says NOT PERFORMED.
+    release notes; run with 2.39.5 on macOS and 2.53.0 on Linux only); with an older one it says NOT PERFORMED.
   - `check-gitleaks.sh` (**SessionStart**) says at the start of each session
     (a resumed one included) that `gitleaks` is missing and the two scanners
     above are therefore skipping every write, with the install command. It prints nothing when gitleaks is
