@@ -11,8 +11,9 @@ unset GIT_TRACE GIT_TRACE_CURL GIT_TRACE_FSMONITOR GIT_TRACE_PACKET GIT_TRACE_PA
   GIT_TRACE_PACK_ACCESS GIT_TRACE_PERFORMANCE GIT_TRACE_REFS GIT_TRACE_SETUP GIT_TRACE_SHALLOW
 # Stop hook: warn when Claude finishes with uncommitted changes in the working tree.
 # Warn-only: never blocks the stop. Silent when clean, when cwd is not a git
-# repo, or when the repo root cannot be resolved (e.g. corrupted repo, perms). When
-# the root resolves and the changes cannot be read, it says so.
+# repo, or when the repo root cannot be resolved (e.g. corrupted repo, perms), unless the
+# session gives git settings that might have resolved it. When the root resolves and the
+# changes cannot be read, it says so.
 # In a repo with submodules or files that go through a filter, a clean result says what it
 # does not cover, once per session.
 #
@@ -33,12 +34,24 @@ SESSION=$(echo "$INPUT" | jq -r '.session_id // empty')
 
 [[ -z "$CWD" ]] && exit 0
 
-# Skip if not a git repo
-git -C "$CWD" rev-parse --git-dir &>/dev/null || exit 0
-
-# Resolve to the repo root so the warning names the repository, not the
-# session's subdirectory (e.g. ".../foo/src" still reports as "foo").
-REPO_ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null) || exit 0
+# Skip if not a git repo. A repository git refuses can be one it opens with the settings the
+# session gives it, such as safe.directory, which do not reach this hook (see below), so
+# then it says why.
+UNREAD=''
+# What failed, from the errors on stdin: a warning before it is not the reason.
+first_error() {
+  LC_ALL=C awk '!/^(warning|hint): / { print; found = 1; exit } !first { first = $0 } END { if (!found) print first }'
+}
+if ! REASON=$(LC_ALL=C git -C "$CWD" rev-parse --git-dir 2>&1 >/dev/null); then
+  [[ "${SESSION_GIT_CONFIG_COUNT-}" =~ [^0] && "$REASON" != *"not a git repository"* ]] || exit 0
+  REASON=$(first_error <<<"$REASON")
+  UNREAD="settings this session passes to git were not read, and without them: ${REASON:0:200}"
+  REPO_ROOT=$CWD
+else
+  # Resolve to the repo root so the warning names the repository, not the
+  # session's subdirectory (e.g. ".../foo/src" still reports as "foo").
+  REPO_ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null) || exit 0
+fi
 REPO_NAME=$(basename "$REPO_ROOT")
 
 # Names in a config are bytes. In a locale where one is not valid text, git's own search
@@ -219,7 +232,7 @@ prepare() {
   while read -r object ref; do
     [[ "$ref" =~ ^refs/replace/[0-9a-f]+$ ]] || continue
     printf '%s\n' "$object" > "$WORKDIR/.git/$ref" || return 1
-  done < <(git -C "$REPO_ROOT" for-each-ref --format='%(objectname) %(refname)' refs/replace)
+  done < <(git -C "$REPO_ROOT" for-each-ref --format='%(objectname) %(refname)' refs/replace 2>/dev/null)
   for file in exclude attributes; do
     from=$(repo_path --git-path "info/$file") || return 1
     [[ ! -f "$from" ]] || cp "$from" "$WORKDIR/.git/info/$file" || return 1
@@ -324,6 +337,8 @@ uses() { [[ -n "$1" && -n "$USED" ]] && grep -qxFf <(printf '%s' "$1") <<<"$USED
 PROBLEM='' SUBMODULES='' DOUBTS='' MISSING='' USED='' SKIP=() TRACKED=0 UNTRACKED=0
 if ! WORKDIR=$(make_workdir 2>/dev/null); then
   PROBLEM="could not make a folder in ~/.local/state/claude-check-uncommitted"
+elif [[ -n "$UNREAD" ]]; then
+  PROBLEM=$UNREAD
 elif skip_own_folder; ! prepare 2>"$WORKDIR/err"; then
   PROBLEM="could not read the repository"
 # Again without renames: in a partial clone, comparing for one can need a file that was
@@ -345,7 +360,7 @@ else
 fi
 if [[ -n "$SESSION_HAS_LC_ALL" ]]; then LC_ALL=$SESSION_LC_ALL; else unset LC_ALL; fi
 if [[ -n "$PROBLEM" && -n "$WORKDIR" && -s "$WORKDIR/err" ]]; then
-  IFS= read -r REASON < "$WORKDIR/err"
+  REASON=$(first_error < "$WORKDIR/err")
   PROBLEM="$PROBLEM: ${REASON:0:200}"
 fi
 

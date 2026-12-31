@@ -349,7 +349,8 @@ does not match what you asked for, or the manual-only flag described below.
     git starts a filter in the repo's folder, where a command such as `python3 -m name`
     loads a file the repo holds. So a file that goes through one can show as modified when
     it is not, or the other way round, and the message says the result may be off.
-    An ignore file named in another config still counts, so a project's settings can hide untracked files that way. Settings that only
+    An ignore file named in another config still counts, so a project's settings can hide untracked files that way, or with
+    `status.showUntrackedFiles` set to `no` there. Settings that only
     shape the answer (line endings, file mode, excludes, sparse checkout) are
     carried over, unless the session gives them to git in `GIT_CONFIG_COUNT`: the entry
     passes the hook only how many there are, and the message says they were not read.
@@ -361,7 +362,9 @@ does not match what you asked for, or the manual-only flag described below.
     checked. When git opens the repo but cannot read its changes (a corrupt index, for
     example), it says the check was NOT PERFORMED and why, and again only after a stop
     where the check worked; a repo git cannot open at all (no `HEAD`, a config that does
-    not parse) gets no message. When that folder cannot
+    not parse) gets no message, unless the session gives git settings in
+    `GIT_CONFIG_COUNT`: one of those can be what opens it (`safe.directory`, for a repo
+    another user owns), so then it says NOT PERFORMED too. When that folder cannot
     be written, it says so at every stop, since the markers go there too.
     It needs a git whose `rev-parse` has `--path-format` and `--show-object-format`
     (2.31 or later) and which knows `GIT_CONFIG_GLOBAL` (2.32 or later, both by git's
