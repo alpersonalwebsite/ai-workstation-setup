@@ -1,6 +1,14 @@
 #!/bin/bash
 PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin
 unset DEVELOPER_DIR  # a project's settings env block can set PATH and DEVELOPER_DIR, so this hook sets its own
+# Inherited, these would point every git call here at the repository they name.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+# A config the session names can have git append its trace, with text of that config's
+# choosing, to any file the user can write (trace2.*Target). 0 turns that off, whatever a
+# config says. The older traces go only where these variables say.
+export GIT_TRACE2=0 GIT_TRACE2_PERF=0 GIT_TRACE2_EVENT=0
+unset GIT_TRACE GIT_TRACE_CURL GIT_TRACE_FSMONITOR GIT_TRACE_PACKET GIT_TRACE_PACKFILE \
+  GIT_TRACE_PACK_ACCESS GIT_TRACE_PERFORMANCE GIT_TRACE_REFS GIT_TRACE_SETUP GIT_TRACE_SHALLOW
 INPUT=$(cat)
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
 
@@ -22,6 +30,56 @@ has_git() {
   [[ -e "$1/.git" || -L "$1/.git" ]] || return 1
   ! [[ -d "$1/.git" && -r "$1/.git" && -z $(ls -A "$1/.git") ]]
 }
+# Holds the two git folders made here. Not in TMPDIR, not even when this one cannot be
+# written: a session can point it where sandboxed commands write. One still running could
+# then change the config here before git reads it, or plant a link at a name this hook
+# writes to, and the file it names would be overwritten.
+STATE_DIR=$HOME/.local/state/claude-validate-gitignore
+# make_dir NAME: makes a folder there and prints it.
+make_dir() { mkdir -p "$STATE_DIR" && mktemp -d "$STATE_DIR/$1.XXXXXX"; }
+# list_tracked DIR: the tracked files, NUL between them. `git ls-files` starts programs
+# a repository names (core.fsmonitor, and a partial clone's fetch when it expands a
+# sparse index), and this hook runs outside the sandbox: a repository must not pick
+# what runs here. So it lists from a git folder made here, which has the repository's
+# index and objects and none of its config, nor any config from outside it, which a
+# project's settings can name (GIT_CONFIG_GLOBAL). In a subshell, so the trap is its own.
+# Exits 2 when this git is too old, 3 when it cannot make a folder, 5 without mktemp, 4
+# when the list may have gaps, 1 for anything else. check-uncommitted.sh makes a similar folder, so a fix to
+# this one may be due there too.
+list_tracked() (
+  index=$(git -C "$1" rev-parse --path-format=absolute --git-path index) \
+    && objects=$(git -C "$1" rev-parse --path-format=absolute --git-path objects) \
+    && format=$(git -C "$1" rev-parse --show-object-format) || exit 1
+  # A git too old for these options prints them back and succeeds.
+  [[ "$index" == /* && "$objects" == /* && "$format" != -* ]] || exit 2
+  command -v mktemp >/dev/null || exit 5
+  dir=$(make_dir tracked-files) || exit 3
+  trap '[[ "$dir" == /*/* && -d "$dir" ]] && rm -rf "$dir"' EXIT
+  # The folders of a run that was killed.
+  find "$STATE_DIR" -mindepth 1 -maxdepth 1 -type d \( -name 'tracked-files.*' -o -name 'gitignore-probe.*' \) -mtime +7 -exec rm -rf {} +
+  unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+  # Git before 2.32 does not know GIT_CONFIG_GLOBAL, so it finds no other file either.
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null HOME="$dir" XDG_CONFIG_HOME="$dir"
+  GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$dir" || exit 1
+  # A split index keeps most entries in a second file, looked up in the git folder. Old
+  # ones stay behind, so one that cannot be copied may not matter: git fails if it does.
+  for shared in "${index%/*}"/sharedindex.*; do
+    [[ ! -f "$shared" ]] || cp "$shared" "$dir/.git/" || :
+  done
+  LC_ALL=C GIT_DIR="$dir/.git" GIT_WORK_TREE="$1" GIT_INDEX_FILE="$index" GIT_OBJECT_DIRECTORY="$objects" \
+    git -C "$1" -c core.fsmonitor=false ls-files -z 2>"$dir/err" || exit 1
+  # When it cannot read a folder of a sparse index, git leaves its files out, prints
+  # an error and exits 0. Two errors leave the list whole (all git 2.39.5): a file that
+  # was never fetched (mode 1..., a folder's is 040000), and an alternate object folder
+  # that is gone.
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case $line in
+      "error: invalid object 1"*|"error: unable to normalize alternate object path"*) ;;
+      "error: object directory "*" does not exist; check "*) ;;
+      "error: "*) exit 4 ;;
+    esac
+  done < "$dir/err"
+)
 if ! ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null); then
   if INSIDE=$(git -C "$CWD" rev-parse --is-inside-git-dir 2>/dev/null); then
     # Inside .git, or in a bare repository: no files to check.
@@ -30,7 +88,7 @@ if ! ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null); then
     # any other. With none it is taken for the folder around a bare repository and its
     # worktrees; a marked checkout with nothing tracked yet looks the same to git. A
     # failed listing is neither: it goes on, and is reported below.
-    TRACKED=$(git -C "$CWD" ls-files 2>/dev/null) && [[ -z "$TRACKED" ]] && exit 0
+    TRACKED=$(list_tracked "$CWD" 2>/dev/null | LC_ALL=C tr '\0' '\n'; [[ "${PIPESTATUS[*]}" == "0 0" ]]) && [[ -z "$TRACKED" ]] && exit 0
   else
     GIT_READS=
   fi
@@ -56,6 +114,13 @@ cleanup_probe() {
   rm -rf "$PROBE_DIR"
 }
 
+# Git in the probe directory, with no config or template from anywhere else. Git before
+# 2.32 does not know GIT_CONFIG_GLOBAL, so HOME and XDG_CONFIG_HOME hide the user's too.
+probe_git() (
+  unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_TEMPLATE_DIR
+  HOME="$PROBE_DIR" XDG_CONFIG_HOME="$PROBE_DIR" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -C "$PROBE_DIR" "$@"
+)
+
 if [[ -f "$ROOT/.gitignore" ]]; then
   # ASK GIT WHAT IS ACTUALLY IGNORED. Do not grep the .gitignore text.
   #
@@ -76,14 +141,15 @@ if [[ -f "$ROOT/.gitignore" ]]; then
   # global core.excludesFile reads here as uncovered and the hook warns. That is
   # the safe direction and it is intentional: protection that does not travel with
   # the repository is not protection for anyone who clones it.
-  PROBE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gitignore-probe.XXXXXX" 2>/dev/null)
-  if [[ -z "$PROBE_DIR" ]] || ! command -v git >/dev/null 2>&1 \
-     || ! GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-            git -C "$PROBE_DIR" init -q . >/dev/null 2>&1 \
-     || ! cp "$ROOT/.gitignore" "$PROBE_DIR/.gitignore" 2>/dev/null; then
+  if ! command -v git >/dev/null 2>&1 || ! command -v mktemp >/dev/null; then
     # FAIL CLOSED. A control that cannot run must not report success by staying
     # silent, which is the defect this file has had to fix in several places.
     WARNINGS+=("gitignore coverage NOT CHECKED (git or mktemp unavailable)")
+  elif ! PROBE_DIR=$(make_dir gitignore-probe 2>/dev/null); then
+    WARNINGS+=("gitignore coverage NOT CHECKED (could not make a folder in ~/.local/state/claude-validate-gitignore)")
+  elif ! probe_git init -q --template= . >/dev/null 2>&1 \
+     || ! cp "$ROOT/.gitignore" "$PROBE_DIR/.gitignore" 2>/dev/null; then
+    WARNINGS+=("gitignore coverage NOT CHECKED (could not copy .gitignore into a new repository)")
     cleanup_probe
   else
     # HERMETIC, AND THE INIT NEEDS IT AS MUCH AS THE QUERY. Without these the
@@ -92,18 +158,16 @@ if [[ -f "$ROOT/.gitignore" ]]; then
     # the repo does not actually have.
     #
     # Guarding only the query is NOT enough, which is why the init above carries the
-    # same pair. A global `init.templateDir` copies its info/exclude into every new
+    # same settings. A global `init.templateDir` copies its info/exclude into every new
     # repository, so an unguarded `git init` plants exclude rules INSIDE the probe
     # .git before any query runs, and no query-side hardening can see past them.
     # Measured with a template holding one line: the probe reported that path
     # ignored; guarding the query alone still reported it ignored; guarding the init
-    # with this pair left the injected line out and the probe reported it not
+    # with the config pair left the injected line out and the probe reported it not
     # ignored. `-c init.templateDir=` also blocks it, but only that one vector,
-    # where the env pair blocks whatever else global config could do at init time.
+    # where the environment blocks whatever else global config could do at init time.
     probe() {
-      GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-        git -C "$PROBE_DIR" -c core.excludesFile=/dev/null \
-            check-ignore -q --no-index -- "$1" 2>/dev/null
+      probe_git -c core.excludesFile=/dev/null check-ignore -q --no-index -- "$1" 2>/dev/null
     }
     # `check-ignore -q` returns 1 for "not ignored" AND for a negation match, which
     # is the wanted answer in both cases. Note -v would return 0 on a negation and
@@ -191,7 +255,10 @@ elif [[ -z "$GIT_READS" ]]; then
 # break or other ASCII control character in a name becomes `?`, so the name stays in
 # one piece and an escape code in it does nothing. Controls outside ASCII, such as
 # U+009B, are left as they are.
-elif TRACKED=$(set -o pipefail; git -C "$ROOT" ls-files -z 2>/dev/null | LC_ALL=C tr '\0\001-\037\177' '\n?'); then
+elif TRACKED=$(list_tracked "$ROOT" 2>/dev/null | LC_ALL=C tr '\0\001-\037\177' '\n?'
+    RCS=("${PIPESTATUS[@]}"); [[ ${RCS[0]} -eq 0 || ${RCS[0]} -eq 4 ]] || exit "${RCS[0]}"
+    [[ ${RCS[1]} -eq 0 ]] || exit 1; exit "${RCS[0]}"); LIST_RC=$?
+  [[ $LIST_RC -eq 0 || $LIST_RC -eq 4 ]]; then
   TRACKED_ENV=$(printf '%s\n' "$TRACKED" \
     | LC_ALL=C awk -F/ 'seen[$0]++ { next }  # a file in a merge conflict is listed up to three times
                { b = tolower($NF) }
@@ -205,9 +272,17 @@ elif TRACKED=$(set -o pipefail; git -C "$ROOT" ls-files -z 2>/dev/null | LC_ALL=
     [[ $MORE -gt 0 ]] && LISTED+="and $MORE more"
     WARNINGS+=("env file(s) already TRACKED, gitignore will not untrack: ${LISTED% }")
   fi
+  # No command to fetch what is missing: it would start the program the config names.
+  [[ $LIST_RC -eq 0 ]] || WARNINGS+=("tracked-file check INCOMPLETE (git could not read part of this repository, such as a folder a partial clone never fetched)")
 else
   # Same rule as above: could not look is not the same as nothing found.
-  WARNINGS+=("tracked-file check NOT PERFORMED (git ls-files failed)")
+  case $LIST_RC in
+    2) WHY="this git is too old for rev-parse --path-format or --show-object-format" ;;
+    3) WHY="could not make a folder in ~/.local/state/claude-validate-gitignore" ;;
+    5) WHY="mktemp unavailable" ;;
+    *) WHY="git ls-files failed" ;;
+  esac
+  WARNINGS+=("tracked-file check NOT PERFORMED ($WHY)")
 fi
 
 if [[ ${#WARNINGS[@]} -gt 0 ]]; then

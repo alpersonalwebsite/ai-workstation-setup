@@ -306,7 +306,15 @@ does not match what you asked for, or the manual-only flag described below.
     build junk out of git, or when an env file is already tracked. It asks git
     what is ignored rather than reading the file, so a comment mentioning `.env`
     does not satisfy the check for it. A folder that is not a git repo is silent.
-    The warning goes to both the user and Claude.
+    The warning goes to both the user and Claude. It lists tracked files from a
+    temporary git folder, since `git ls-files` can start programs a repo's config
+    names; no global or system git config is read there. That folder, and the
+    one it checks the `.gitignore` in, are under
+    `~/.local/state/claude-validate-gitignore/`, never in `TMPDIR`. It says NOT PERFORMED
+    or NOT CHECKED, with the reason, when it cannot write there or cannot get the list, and
+    INCOMPLETE when git could read only part of it. It needs a git whose `rev-parse` has `--path-format` and
+    `--show-object-format` (2.31 or later, going by git's release notes and own
+    source; run with 2.39.5 on macOS and 2.53.0 on Linux only).
   - `gitleaks-check.sh` (**PostToolUse** on Write and Edit) runs `gitleaks` on the
     file just written (following it if it is a symlink) and **exits 2** on a hit, which shows the finding (rule and
     line, never the value) to Claude; the write has already happened, so it
@@ -325,8 +333,42 @@ does not match what you asked for, or the manual-only flag described below.
   - `check-uncommitted.sh` (**Stop**) shows the user a warning when Claude finishes
     with uncommitted changes, naming the repo and counting modified versus
     untracked: once per repo per session, and again once a reply has ended with
-    the repo clean. It keeps its markers in `~/.local/state/claude-check-uncommitted/`
-    (under `$XDG_STATE_HOME` instead, when that is set). Never blocks.
+    the repo clean. It keeps its markers in `~/.local/state/claude-check-uncommitted/`.
+    Never blocks.
+    It runs `git status` from a temporary git folder, because git starts programs
+    a repo's config names, and hooks run with your full access. That folder and the markers are
+    always under `~/.local/state/claude-check-uncommitted/`, never in `TMPDIR` or
+    `$XDG_STATE_HOME`, which a sandboxed command may be able to write to; keep the
+    sandbox's write list clear of `~/.local/state`. In a repo that holds that folder,
+    such as a home folder, it is left out of the count.
+    A session opened in `~` can write to both hooks' folders unless `sandbox.filesystem.denyWrite`
+    names `~/.local/state/claude-check-uncommitted` and `~/.local/state/claude-validate-gitignore`.
+    A project's settings can set the session's environment, so the hook sets its own `PATH`
+    and drops the variables that pick a git repo. It keeps `HOME`.
+    It runs no git filter, not even one your own config sets (git-lfs, for example):
+    git starts a filter in the repo's folder, where a command such as `python3 -m name`
+    loads a file the repo holds. So a file that goes through one can show as modified when
+    it is not, or the other way round, and the message says the result may be off.
+    An ignore file named in another config still counts, so a project's settings can hide untracked files that way, or with
+    `status.showUntrackedFiles` set to `no` there. Settings that only
+    shape the answer (line endings, file mode, excludes, sparse checkout) are
+    carried over, unless the session gives them to git in `GIT_CONFIG_COUNT`: the entry
+    passes the hook only how many there are, and the message says they were not read.
+    (`GIT_CONFIG_PARAMETERS`, where git keeps its own `-c` options, is dropped with no
+    message.) A config the session names could also have git append its trace, with text
+    of the config's choosing, to any file you can write (`trace2.*Target`); this hook,
+    `validate-gitignore.sh` and `check-gitleaks.sh` turn that off. Changed files inside a submodule are not looked at, and it says
+    so. A clean repo with submodules, or with files a filter handles, gets one line per session saying what was not
+    checked. When git opens the repo but cannot read its changes (a corrupt index, for
+    example), it says the check was NOT PERFORMED and why, and again only after a stop
+    where the check worked; a repo git cannot open at all (no `HEAD`, a config that does
+    not parse) gets no message. Neither does one git refuses because another user owns it,
+    unless the session gives git settings in `GIT_CONFIG_COUNT`: a `safe.directory` there
+    might have allowed it, so then it says NOT PERFORMED too. When that folder cannot
+    be written, it says so at every stop, since the markers go there too.
+    It needs a git whose `rev-parse` has `--path-format` and `--show-object-format`
+    (2.31 or later) and which knows `GIT_CONFIG_GLOBAL` (2.32 or later, both by git's
+    release notes; run with 2.39.5 on macOS and 2.53.0 on Linux only); with an older one it says NOT PERFORMED.
   - `check-gitleaks.sh` (**SessionStart**) says at the start of each session
     (a resumed one included) that `gitleaks` is missing and the two scanners
     above are therefore skipping every write, with the install command. It prints nothing when gitleaks is
@@ -335,8 +377,7 @@ does not match what you asked for, or the manual-only flag described below.
     runs, commits get only its scan; this repo ships no git hooks, so here it names only the
     write-time scans. Without `jq` it prints the same line as plain text.
 
-  The five that look programs up (all but `check-uncommitted.sh`) set their own
-  `PATH` on their first lines,
+  All six set their own `PATH` on their first lines,
   `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxbrew/.linuxbrew/bin`,
   and unset `DEVELOPER_DIR`: a project's `.claude/settings.json` can carry an
   `env` block that sets both for hooks, and with the session's `PATH` a stub
@@ -350,11 +391,12 @@ does not match what you asked for, or the manual-only flag described below.
   cannot point the scans at a config that allows everything. So `gitleaks`, `jq` and
   `python3` must be in one of those folders; one installed anywhere else (say
   `~/.local/bin`) counts as missing, which `check-gitleaks.sh` reports for
-  `gitleaks`. `block-secret-echo.sh` also runs as `#!/bin/bash` and its parser
+  `gitleaks`; without `git` or `jq` there, `check-uncommitted.sh` stays silent.
+  `block-secret-echo.sh` also runs as `#!/bin/bash` and its parser
   as `python3 -I -S`, so a project's `PYTHONPATH` cannot change what it
   decides, and neither can a `.pth` file in site-packages.
 
-  Each of those five entries is also in exec form: `"command": "/usr/bin/env"`
+  Each of those six entries is also in exec form: `"command": "/usr/bin/env"`
   with `"args": ["-u", "SHELLOPTS", "-u", "BASHOPTS", "/bin/sh", "-c", "<the
   entry>"]`. With `args`, Claude Code starts the command with no shell, so the
   two variables are dropped before `/bin/sh` reads them. In the plain shell
