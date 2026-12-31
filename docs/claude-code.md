@@ -354,10 +354,14 @@ does not match what you asked for, or the manual-only flag described below.
     carried over, unless the session gives them to git in `GIT_CONFIG_COUNT`: the entry
     passes the hook only how many there are, and the message says they were not read.
     (`GIT_CONFIG_PARAMETERS`, where git keeps its own `-c` options, is dropped with no
-    message.) Changed files inside a submodule are not looked at, and it says
+    message.) A config the session names could also have git append its trace, with text
+    of the config's choosing, to any file you can write (`trace2.*Target`); both this hook
+    and `validate-gitignore.sh` turn that off. Changed files inside a submodule are not looked at, and it says
     so. A clean repo with submodules, or with files a filter handles, gets one line per session saying what was not
-    checked. When the repo cannot be read, it says the check was NOT PERFORMED and
-    why, and again only after a stop where the check worked. When that folder cannot
+    checked. When git opens the repo but cannot read its changes (a corrupt index, for
+    example), it says the check was NOT PERFORMED and why, and again only after a stop
+    where the check worked; a repo git cannot open at all (no `HEAD`, a config that does
+    not parse) gets no message. When that folder cannot
     be written, it says so at every stop, since the markers go there too.
     It needs a git whose `rev-parse` has `--path-format` and `--show-object-format`
     (2.31 or later) and which knows `GIT_CONFIG_GLOBAL` (2.32 or later, both by git's

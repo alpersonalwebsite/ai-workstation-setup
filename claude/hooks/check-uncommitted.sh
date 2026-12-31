@@ -3,6 +3,12 @@ PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/linuxb
 unset DEVELOPER_DIR  # a project's settings env block can set PATH and DEVELOPER_DIR, so this hook sets its own
 # Inherited, these would point every git call here at the repository they name.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+# A config the session names can have git append its trace, with text of that config's
+# choosing, to any file the user can write (trace2.*Target). 0 turns that off, whatever a
+# config says. The older traces go only where these variables say.
+export GIT_TRACE2=0 GIT_TRACE2_PERF=0 GIT_TRACE2_EVENT=0
+unset GIT_TRACE GIT_TRACE_CURL GIT_TRACE_FSMONITOR GIT_TRACE_PACKET GIT_TRACE_PACKFILE \
+  GIT_TRACE_PACK_ACCESS GIT_TRACE_PERFORMANCE GIT_TRACE_REFS GIT_TRACE_SETUP GIT_TRACE_SHALLOW
 # Stop hook: warn when Claude finishes with uncommitted changes in the working tree.
 # Warn-only: never blocks the stop. Silent when clean, when cwd is not a git
 # repo, or when the repo root cannot be resolved (e.g. corrupted repo, perms). When
