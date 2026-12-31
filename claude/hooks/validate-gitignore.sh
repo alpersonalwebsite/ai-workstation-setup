@@ -24,6 +24,13 @@ has_git() {
   [[ -e "$1/.git" || -L "$1/.git" ]] || return 1
   ! [[ -d "$1/.git" && -r "$1/.git" && -z $(ls -A "$1/.git") ]]
 }
+# Holds the two git folders made here. Not in TMPDIR, not even when this one cannot be
+# written: a session can point it where sandboxed commands write. One still running could
+# then change the config here before git reads it, or plant a link at a name this hook
+# writes to, and the file it names would be overwritten.
+STATE_DIR=$HOME/.local/state/claude-validate-gitignore
+# make_dir NAME: makes a folder there and prints it.
+make_dir() { mkdir -p "$STATE_DIR" && mktemp -d "$STATE_DIR/$1.XXXXXX"; }
 # list_tracked DIR: the tracked files, NUL between them. `git ls-files` starts programs
 # a repository names (core.fsmonitor, and a partial clone's fetch when it expands a
 # sparse index), and this hook runs outside the sandbox: a repository must not pick
@@ -40,14 +47,10 @@ list_tracked() (
   # A git too old for these options prints them back and succeeds.
   [[ "$index" == /* && "$objects" == /* && "$format" != -* ]] || exit 2
   command -v mktemp >/dev/null || exit 5
-  # Not in TMPDIR, not even when this folder cannot be written: a session can point it
-  # where sandboxed commands write, and one still running could then change the config
-  # here before git reads it.
-  parent=$HOME/.local/state/claude-validate-gitignore
-  mkdir -p "$parent" && dir=$(mktemp -d "$parent/tracked-files.XXXXXX") || exit 3
+  dir=$(make_dir tracked-files) || exit 3
   trap '[[ "$dir" == /*/* && -d "$dir" ]] && rm -rf "$dir"' EXIT
-  # The folder of a run that was killed.
-  find "$parent" -mindepth 1 -maxdepth 1 -type d -name 'tracked-files.*' -mtime +7 -exec rm -rf {} +
+  # The folders of a run that was killed.
+  find "$STATE_DIR" -mindepth 1 -maxdepth 1 -type d \( -name 'tracked-files.*' -o -name 'gitignore-probe.*' \) -mtime +7 -exec rm -rf {} +
   unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
   # Git before 2.32 does not know GIT_CONFIG_GLOBAL, so it finds no other file either.
   export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null HOME="$dir" XDG_CONFIG_HOME="$dir"
@@ -125,14 +128,16 @@ if [[ -f "$ROOT/.gitignore" ]]; then
   # global core.excludesFile reads here as uncovered and the hook warns. That is
   # the safe direction and it is intentional: protection that does not travel with
   # the repository is not protection for anyone who clones it.
-  PROBE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gitignore-probe.XXXXXX" 2>/dev/null)
-  if [[ -z "$PROBE_DIR" ]] || ! command -v git >/dev/null 2>&1 \
-     || ! GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-            git -C "$PROBE_DIR" init -q . >/dev/null 2>&1 \
-     || ! cp "$ROOT/.gitignore" "$PROBE_DIR/.gitignore" 2>/dev/null; then
+  if ! command -v git >/dev/null 2>&1 || ! command -v mktemp >/dev/null; then
     # FAIL CLOSED. A control that cannot run must not report success by staying
     # silent, which is the defect this file has had to fix in several places.
     WARNINGS+=("gitignore coverage NOT CHECKED (git or mktemp unavailable)")
+  elif ! PROBE_DIR=$(make_dir gitignore-probe 2>/dev/null); then
+    WARNINGS+=("gitignore coverage NOT CHECKED (could not make a folder in ~/.local/state/claude-validate-gitignore)")
+  elif ! GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+            git -C "$PROBE_DIR" init -q . >/dev/null 2>&1 \
+     || ! cp "$ROOT/.gitignore" "$PROBE_DIR/.gitignore" 2>/dev/null; then
+    WARNINGS+=("gitignore coverage NOT CHECKED (could not copy .gitignore into a new repository)")
     cleanup_probe
   else
     # HERMETIC, AND THE INIT NEEDS IT AS MUCH AS THE QUERY. Without these the

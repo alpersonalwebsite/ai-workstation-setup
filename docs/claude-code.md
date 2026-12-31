@@ -308,9 +308,10 @@ does not match what you asked for, or the manual-only flag described below.
     does not satisfy the check for it. A folder that is not a git repo is silent.
     The warning goes to both the user and Claude. It lists tracked files from a
     temporary git folder, since `git ls-files` can start programs a repo's config
-    names; no global or system git config is read there. That folder is under
-    `~/.local/state/claude-validate-gitignore/`, never in `TMPDIR`. It says NOT PERFORMED,
-    with the reason, when it cannot write there or cannot get the list, and
+    names; no global or system git config is read there. That folder, and the
+    one it checks the `.gitignore` in, are under
+    `~/.local/state/claude-validate-gitignore/`, never in `TMPDIR`. It says NOT PERFORMED
+    or NOT CHECKED, with the reason, when it cannot write there or cannot get the list, and
     INCOMPLETE when git could read only part of it. It needs a git whose `rev-parse` has `--path-format` and
     `--show-object-format` (2.31 or later, going by git's release notes and own
     source; run with 2.39.5 only).

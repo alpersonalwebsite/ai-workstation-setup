@@ -311,12 +311,14 @@ count_changes() {
 }
 
 # The commands of the filters that tracked files go through, as RUN and MISSING name them. No git call
-# per name: a repository can name thousands that are not set up.
-used_filters() {
-  private_git ls-files -z | private_git check-attr -z --stdin filter 2>/dev/null \
+# per name: a repository can name thousands that are not set up. In a subshell, so the
+# option is its own: a failure of either git call must not read as no filter used.
+used_filters() (
+  set -o pipefail
+  { private_git ls-files -z | private_git check-attr -z --stdin filter; } 2>"$WORKDIR/err" \
     | tr '\n\0' '\0\n' | awk 'NR % 3 == 0 && !/^(unspecified|unset|set)$/' | sort -u \
     | while IFS= read -r name; do printf '%q\n' "filter.$name.clean" "filter.$name.process"; done
-}
+)
 # uses LIST: a tracked file goes through one of the filters in LIST, which ends in a line break.
 uses() { [[ -n "$1" && -n "$USED" ]] && grep -qxFf <(printf '%s' "$1") <<<"$USED"; }
 
@@ -333,8 +335,9 @@ elif ! SUBMODULES=$(submodules); then
   PROBLEM="git ls-files failed"
 else
   count_changes
-  [[ -z "$MISSING$RUN" ]] || USED=$(used_filters)
-  if uses "$MISSING"; then
+  if [[ -n "$MISSING$RUN" ]] && ! USED=$(used_filters); then
+    PROBLEM="git check-attr failed"
+  elif uses "$MISSING"; then
     FILTERS="filters this repository or session sets were not run"
   elif uses "$RUN"; then
     FILTERS="filters here run without this session's PATH and environment"
