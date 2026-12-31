@@ -345,20 +345,17 @@ does not match what you asked for, or the manual-only flag described below.
     names `~/.local/state/claude-check-uncommitted` and `~/.local/state/claude-validate-gitignore`.
     A project's settings can set the session's environment, so the hook sets its own `PATH`
     and drops the variables that pick a git repo. It keeps `HOME`.
-    A filter runs only when the system config, `~/.config/git/config` or `~/.gitconfig`
-    sets it to the same command as the session's git has, on that `PATH` and without the
-    session's other variables, so one that needs more can fail; when a tracked file has
-    one, the message says the result may be off. One set as `required` that cannot run
-    makes the check NOT PERFORMED. An ignore file named in another config still counts,
-    so a project's settings can hide untracked files that way. Settings that only
+    It runs no git filter, not even one your own config sets (git-lfs, for example):
+    git starts a filter in the repo's folder, where a command such as `python3 -m name`
+    loads a file the repo holds. So a file that goes through one can show as modified when
+    it is not, or the other way round, and the message says the result may be off.
+    An ignore file named in another config still counts, so a project's settings can hide untracked files that way. Settings that only
     shape the answer (line endings, file mode, excludes, sparse checkout) are
     carried over, unless the session gives them to git in `GIT_CONFIG_COUNT`: the entry
     passes the hook only how many there are, and the message says they were not read.
     (`GIT_CONFIG_PARAMETERS`, where git keeps its own `-c` options, is dropped with no
     message.) Changed files inside a submodule are not looked at, and it says
-    so. A filter set only for that repo or by the session is not run either, so a file
-    that goes through it can show as modified when it is not, or the other way round; the
-    message says that too. A clean repo with submodules, or with files a filter handles, gets one line per session saying what was not
+    so. A clean repo with submodules, or with files a filter handles, gets one line per session saying what was not
     checked. When the repo cannot be read, it says the check was NOT PERFORMED and
     why, and again only after a stop where the check worked. When that folder cannot
     be written, it says so at every stop, since the markers go there too.

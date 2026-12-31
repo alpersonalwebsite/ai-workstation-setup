@@ -52,19 +52,17 @@ export LC_ALL=C
 # can point at another config.
 #
 # What that costs: files changed inside a submodule are not looked at, and the
-# message says so; and a filter set only for this repository is not run, so a file can
-# show as modified that is not, or the other way round, which the message says too.
+# message says so; and no filter is run, so a file can show as modified that is not, or the
+# other way round, which the message says too. Not even the user's own: git starts it in the
+# repository's folder, where a command such as `python3 -m name` loads a file the repository
+# holds (measured: a planted one ran).
 #
 # The git that does this gets an environment of its own as well, since a project's
 # settings can set this session's. And it reads no config but its own, which gets what the
-# session's git has: the settings below, and the filters that the user's own config files set
-# to the same command. Any other filter is not run. Settings the session gives git in
+# session's git has: the settings below. Settings the session gives git in
 # GIT_CONFIG_COUNT stop at the settings entry, which passes on only how many there are, as
 # SESSION_GIT_CONFIG_COUNT, so that the message can say they were not read.
 # HOME is still the session's; settings entries that start hooks by ~ follow it as well.
-# The user's own filters do run, but on the PATH above and without the session's other
-# variables, so one that needs those can fail. Which ones do cannot be told from here, so the
-# message says so whenever a tracked file has such a filter, git-lfs included.
 SETTINGS='^(core\.(autocrlf|eol|filemode|ignorecase|symlinks|precomposeunicode|trustctime|checkstat|excludesfile|attributesfile|sparsecheckout|usereplacerefs)|sparse\.expectfilesoutsideofpatterns|status\.(showuntrackedfiles|renames|renamelimit)|diff\.(renames|renamelimit))$'
 
 FILTERS_SET='^filter\..*\.(clean|process|required)$'
@@ -138,26 +136,19 @@ config_lines() {
   echo
 }
 
-# filter_line ENTRY: the filter, which of its settings, whether that is empty or has no
-# value, and the value, quoted to be one line.
+# filter_line ENTRY: the filter, which of its settings, and whether that is empty or has no
+# value, as one line.
 filter_line() {
   local name=${1%%$'\n'*} empty=''
   case $1 in "$name"$'\n') empty=empty ;; "$name") empty=novalue ;; esac
-  printf '%q\t%s\t%s\t%q\n' "${name%.*}" "${name##*.}" "$empty" "${1#"$name"}"
+  printf '%q\t%s\t%s\n' "${name%.*}" "${name##*.}" "$empty"
 }
 
-# Gives the git folder the session's filters, except the commands that are not the user's
-# own. The user's are the ones git reads, without the session's variables, as system or
-# global: read where the repository is, for an includeIf for its folder or its remote, but
-# none that the repository sets or includes counts as those. An empty command is copied
-# whoever set it: it starts nothing, and turns off one set elsewhere. Sets RUN, the commands
-# copied, and MISSING, the ones left out.
+# Gives the git folder the session's filters without their commands, and names those in
+# MISSING. An empty command is copied: it starts nothing, and git fails on a required filter
+# that has only that.
 copy_filters() {
-  local scope entry name verdict
-  clean_env git -C "$REPO_ROOT" config --show-scope -z --get-regexp "$FILTERS_SET" \
-    | while IFS= read -r -d '' scope && IFS= read -r -d '' entry; do
-        [[ "$scope" != system && "$scope" != global ]] || filter_line "$entry"
-      done > "$WORKDIR/own"
+  local entry name verdict
   git -C "$REPO_ROOT" config -z --get-regexp "$FILTERS_SET" > "$WORKDIR/filters"
   while IFS= read -r -d '' entry; do filter_line "$entry"; done < "$WORKDIR/filters" > "$WORKDIR/session"
   # What to do with each, in the same order. The last value of a setting is the one git uses,
@@ -165,7 +156,6 @@ copy_filters() {
   # fails on a required filter with no command, so one whose command is left out is not. It
   # also fails on a command written with no value, even one set again later, so those stay.
   awk -F '\t' '
-    reading == "own" { own[$0]; next }
     { line[++count] = $0; last[$1 FS $2] = count }
     END {
       for (i = 1; i <= count; i++) {
@@ -174,25 +164,19 @@ copy_filters() {
         else if (last[part[1] FS part[2]] != i) verdict[i] = "skip"
         else if (part[2] == "required" || part[3] != "") verdict[i] = "copy"
         else if (part[2] == "clean" && (part[1] FS "process") in last) verdict[i] = "skip"
-        else if (line[i] in own) verdict[i] = "run"
         else { verdict[i] = "missing"; missing[part[1]] }
       }
       for (i = 1; i <= count; i++) {
         split(line[i], part, FS)
         print ((part[2] == "required" && (part[1] in missing)) ? "skip" : verdict[i])
       }
-    }' reading=own "$WORKDIR/own" reading=session "$WORKDIR/session" > "$WORKDIR/verdicts" || return 1
+    }' "$WORKDIR/session" > "$WORKDIR/verdicts" || return 1
   while IFS= read -r -d '' entry && IFS= read -r verdict <&3; do
     name=${entry%%$'\n'*}
     case $verdict in
-      skip) continue ;;
-      missing) printf -v MISSING '%s%q\n' "$MISSING" "$name"; continue ;;
-      run)
-        printf -v RUN '%s%q\n' "$RUN" "$name"
-        # Git calls in the filter read the user's config, which this git is told to leave out.
-        entry="$name"$'\n'"unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL; ${entry#*$'\n'}" ;;
+      copy) config_lines "$entry" ;;
+      missing) printf -v MISSING '%s%q\n' "$MISSING" "$name" ;;
     esac
-    config_lines "$entry"
   done < "$WORKDIR/filters" 3< "$WORKDIR/verdicts" >> "$WORKDIR/.git/config"
 }
 
@@ -315,7 +299,7 @@ count_changes() {
   done < "$WORKDIR/status"
 }
 
-# The commands of the filters that tracked files go through, as RUN and MISSING name them. No git call
+# The commands of the filters that tracked files go through, as MISSING names them. No git call
 # per name: a repository can name thousands that are not set up. In a subshell, so the
 # option is its own: a failure of either git call must not read as no filter used.
 # `set`, `unset` and `unspecified` stay in: git prints them for a file with no filter
@@ -329,7 +313,7 @@ used_filters() (
 # uses LIST: a tracked file goes through one of the filters in LIST, which ends in a line break.
 uses() { [[ -n "$1" && -n "$USED" ]] && grep -qxFf <(printf '%s' "$1") <<<"$USED"; }
 
-PROBLEM='' SUBMODULES='' DOUBTS='' RUN='' MISSING='' USED='' SKIP=() TRACKED=0 UNTRACKED=0
+PROBLEM='' SUBMODULES='' DOUBTS='' MISSING='' USED='' SKIP=() TRACKED=0 UNTRACKED=0
 if ! WORKDIR=$(make_workdir 2>/dev/null); then
   PROBLEM="could not make a folder in ~/.local/state/claude-check-uncommitted"
 elif skip_own_folder; ! prepare 2>"$WORKDIR/err"; then
@@ -342,12 +326,10 @@ elif ! SUBMODULES=$(submodules); then
   PROBLEM="git ls-files failed"
 else
   count_changes
-  if [[ -n "$MISSING$RUN" ]] && ! USED=$(used_filters); then
+  if [[ -n "$MISSING" ]] && ! USED=$(used_filters); then
     PROBLEM="git check-attr failed"
   elif uses "$MISSING"; then
-    DOUBTS="filters this repository or session sets were not run"
-  elif uses "$RUN"; then
-    DOUBTS="filters here run without this session's PATH and environment"
+    DOUBTS="git filters were not run"
   fi
   if [[ "${SESSION_GIT_CONFIG_COUNT-}" =~ [^0] ]]; then
     DOUBTS+="${DOUBTS:+ and }settings this session passes to git were not read"
