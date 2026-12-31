@@ -36,14 +36,16 @@ SESSION=$(echo "$INPUT" | jq -r '.session_id // empty')
 
 # Skip if not a git repo. One git refuses because another user owns it can be one the session
 # allows, with a safe.directory that does not reach this hook (see below), so then it says
-# why.
+# why. Some releases from 2.35.2 to 2.37.0 word that error the second way (by git's source,
+# not run).
 UNREAD=''
 # What failed, from the errors on stdin: a warning before it is not the reason.
 first_error() {
   LC_ALL=C awk '!/^(warning|hint): / { print; found = 1; exit } !first { first = $0 } END { if (!found) print first }'
 }
 if ! REASON=$(LC_ALL=C git -C "$CWD" rev-parse --git-dir 2>&1 >/dev/null); then
-  [[ "${SESSION_GIT_CONFIG_COUNT-}" =~ [^0] && "$REASON" == *"dubious ownership"* ]] || exit 0
+  [[ "${SESSION_GIT_CONFIG_COUNT-}" =~ [^0] ]] || exit 0
+  [[ "$REASON" == *"dubious ownership"* || "$REASON" == *"is owned by someone else"* ]] || exit 0
   REASON=$(first_error <<<"$REASON")
   UNREAD="settings this session passes to git were not read, and without them: ${REASON:0:200}"
   REPO_ROOT=$CWD
