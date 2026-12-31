@@ -29,6 +29,13 @@ cat >/dev/null
 
 command -v gitleaks >/dev/null 2>&1 && exit 0
 
+# A config the session names can have git append its trace, with text of that config's
+# choosing, to any file the user can write (trace2.*Target). 0 turns that off, whatever a
+# config says. The older traces go only where these variables say.
+export GIT_TRACE2=0 GIT_TRACE2_PERF=0 GIT_TRACE2_EVENT=0
+unset GIT_TRACE GIT_TRACE_CURL GIT_TRACE_FSMONITOR GIT_TRACE_PACKET GIT_TRACE_PACKFILE \
+  GIT_TRACE_PACK_ACCESS GIT_TRACE_PERFORMANCE GIT_TRACE_REFS GIT_TRACE_SETUP GIT_TRACE_SHALLOW
+
 hooks_dir=
 if command -v git >/dev/null 2>&1; then
   hooks_dir=$(git config --global --type=path core.hooksPath 2>/dev/null)

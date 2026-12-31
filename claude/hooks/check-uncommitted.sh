@@ -195,11 +195,13 @@ prepare() {
     echo "this git is too old for rev-parse --path-format or --show-object-format" >&2
     return 1
   fi
-  clean_env GIT_DEFAULT_REF_FORMAT=files git init -q --template= --object-format="$format" "$WORKDIR" || return 1
+  # The user's own config has no say here, so a mistake in it does not fail the check.
+  clean_env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_DEFAULT_REF_FORMAT=files \
+    git init -q --template= --object-format="$format" "$WORKDIR" || return 1
   # Git before 2.32 does not know the variable, and would read the user's config, where no
   # value is this folder's name.
   git config --file "$WORKDIR/probe" hook.folder "$WORKDIR" || return 1
-  if [[ $(clean_env GIT_CONFIG_GLOBAL="$WORKDIR/probe" git config --global hook.folder) != "$WORKDIR" ]]; then
+  if [[ $(clean_env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$WORKDIR/probe" git config --global hook.folder) != "$WORKDIR" ]]; then
     echo "this git is too old for GIT_CONFIG_GLOBAL" >&2
     return 1
   fi

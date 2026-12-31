@@ -355,8 +355,8 @@ does not match what you asked for, or the manual-only flag described below.
     passes the hook only how many there are, and the message says they were not read.
     (`GIT_CONFIG_PARAMETERS`, where git keeps its own `-c` options, is dropped with no
     message.) A config the session names could also have git append its trace, with text
-    of the config's choosing, to any file you can write (`trace2.*Target`); both this hook
-    and `validate-gitignore.sh` turn that off. Changed files inside a submodule are not looked at, and it says
+    of the config's choosing, to any file you can write (`trace2.*Target`); this hook,
+    `validate-gitignore.sh` and `check-gitleaks.sh` turn that off. Changed files inside a submodule are not looked at, and it says
     so. A clean repo with submodules, or with files a filter handles, gets one line per session saying what was not
     checked. When git opens the repo but cannot read its changes (a corrupt index, for
     example), it says the check was NOT PERFORMED and why, and again only after a stop
