@@ -112,46 +112,78 @@ skip_own_folder() {
   done
 }
 
-# Gives the git folder the session's filters, but for the commands that are not the user's
+# escaped TEXT: sets ESCAPED to it as it goes between quotes in a git config file.
+escaped() {
+  local slash=\\ quote='"' break=$'\n'
+  ESCAPED=${1//"$slash"/"$slash$slash"}
+  ESCAPED=${ESCAPED//"$quote"/"$slash$quote"}
+  ESCAPED=${ESCAPED//"$break"/"${slash}n"}
+}
+
+# Prints a setting as the lines of a config file. Not left to git, which would have to be
+# started for each one: a repository can set thousands.
+config_lines() {
+  local section=${1%%.*} name=${1#*.}
+  if [[ "$name" == *.* ]]; then escaped "${name%.*}"; section+=" \"$ESCAPED\""; fi
+  escaped "$2"
+  printf '[%s]\n\t%s = "%s"\n' "$section" "${name##*.}" "$ESCAPED"
+}
+
+# filter_line ENTRY: the filter, which of its settings, whether that is empty, and the
+# value, quoted to be one line.
+filter_line() {
+  local name=${1%%$'\n'*} empty=''
+  [[ "$1" != "$name"$'\n' ]] || empty=empty
+  printf '%q\t%s\t%s\t%q\n' "${name%.*}" "${name##*.}" "$empty" "${1#"$name"}"
+}
+
+# Gives the git folder the session's filters, except the commands that are not the user's
 # own. The user's are the ones git reads, without the session's variables, as system or
 # global: read where the repository is, for an includeIf for its folder or its remote, but
 # none that the repository sets or includes counts as those. An empty command is copied
 # whoever set it: it starts nothing, and turns off one set elsewhere. Sets RUN, the commands
 # copied, and MISSING, the ones left out.
 copy_filters() {
-  local scope entry name line value command session own='' required=()
-  session=$'\n'$(filters git -C "$REPO_ROOT")$'\n'
-  while IFS= read -r -d '' scope && IFS= read -r -d '' entry; do
-    name=${entry%%$'\n'*}
-    [[ "$scope" != system && "$scope" != global ]] || printf -v own '%s\n%q\t%q' "$own" "$name" "${entry#"$name"}"
-  done < <(clean_env git -C "$REPO_ROOT" config --show-scope -z --get-regexp "$FILTERS_SET")
-  while IFS= read -r -d '' entry; do
+  local scope entry name value verdict
+  clean_env git -C "$REPO_ROOT" config --show-scope -z --get-regexp "$FILTERS_SET" \
+    | while IFS= read -r -d '' scope && IFS= read -r -d '' entry; do
+        [[ "$scope" != system && "$scope" != global ]] || filter_line "$entry"
+      done > "$WORKDIR/own"
+  git -C "$REPO_ROOT" config -z --get-regexp "$FILTERS_SET" > "$WORKDIR/filters"
+  while IFS= read -r -d '' entry; do filter_line "$entry"; done < "$WORKDIR/filters" > "$WORKDIR/session"
+  # What to do with each, in the same order. The last value of a setting is the one git uses,
+  # and git never runs a clean command beside a process command, not even an empty one. It
+  # fails on a required filter with no command, so one whose command is left out is not.
+  awk -F '\t' '
+    reading == "own" { own[$0]; next }
+    { line[++count] = $0; last[$1 FS $2] = count }
+    END {
+      for (i = 1; i <= count; i++) {
+        split(line[i], part, FS)
+        if (last[part[1] FS part[2]] != i) verdict[i] = "skip"
+        else if (part[2] == "required" || part[3] != "") verdict[i] = "copy"
+        else if (part[2] == "clean" && (part[1] FS "process") in last) verdict[i] = "skip"
+        else if (line[i] in own) verdict[i] = "run"
+        else { verdict[i] = "missing"; missing[part[1]] }
+      }
+      for (i = 1; i <= count; i++) {
+        split(line[i], part, FS)
+        print ((part[2] == "required" && (part[1] in missing)) ? "skip" : verdict[i])
+      }
+    }' reading=own "$WORKDIR/own" reading=session "$WORKDIR/session" > "$WORKDIR/verdicts" || return 1
+  while IFS= read -r -d '' entry && IFS= read -r verdict <&3; do
     name=${entry%%$'\n'*} value=${entry#*$'\n'}
     [[ "$entry" == *$'\n'* ]] || value=true
-    printf -v line '%q\t%q' "$name" "${entry#"$name"}"
-    # Set again later, so not the value git uses.
-    [[ "$session" == *$'\n'"$line"$'\n'* ]] || continue
-    if [[ "$name" == *.required ]]; then required+=("$name" "$value"); continue; fi
-    if [[ -n "$value" ]]; then
-      # Git never runs a clean command beside a process command, not even an empty one.
-      printf -v command '%q\t' "${name%.*}.process"
-      [[ "$name" == *.process || "$session" != *$'\n'"$command"* ]] || continue
-      if [[ "$own"$'\n' != *$'\n'"$line"$'\n'* ]]; then MISSING+=$line$'\n'; continue; fi
-      RUN+=$line$'\n'
-      # Git calls in the filter read the user's config, which this git is told to leave out.
-      value="unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL; $value"
-    fi
-    git config --file "$WORKDIR/.git/config" --replace-all "$name" "$value" || return 1
-  done < <(git -C "$REPO_ROOT" config -z --get-regexp "$FILTERS_SET")
-  # Git fails on a required filter with no command, so one whose command was left out is not.
-  while [[ ${#required[@]} -gt 0 ]]; do
-    name=${required[0]} value=${required[1]} required=("${required[@]:2}")
-    for command in clean process; do
-      printf -v line '%q\t' "${name%.required}.$command"
-      [[ $'\n'"$MISSING" != *$'\n'"$line"* ]] || continue 2
-    done
-    git config --file "$WORKDIR/.git/config" --replace-all "$name" "$value" || return 1
-  done
+    case $verdict in
+      skip) continue ;;
+      missing) printf -v MISSING '%s%q\n' "$MISSING" "$name"; continue ;;
+      run)
+        printf -v RUN '%s%q\n' "$RUN" "$name"
+        # Git calls in the filter read the user's config, which this git is told to leave out.
+        value="unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL; $value" ;;
+    esac
+    config_lines "$name" "$value"
+  done < "$WORKDIR/filters" 3< "$WORKDIR/verdicts" >> "$WORKDIR/.git/config"
 }
 
 prepare() {
@@ -177,6 +209,7 @@ prepare() {
     && printf '%s\n' "$config" > "$WORKDIR/.git/config" || return 1
   if head=$(repo_path --verify -q HEAD); then
     printf '%s\n' "$head" > "$WORKDIR/.git/HEAD" || return 1
+  elif [[ $? -ne 1 ]]; then return 1  # 1 is a repository with no commit yet, more is a failure
   fi
   # Written by hand: update-ref refuses a replacement a partial clone never fetched.
   mkdir -p "$WORKDIR/.git/info" "$WORKDIR/.git/refs/replace" || return 1
@@ -193,8 +226,8 @@ prepare() {
   # written with no value has no line break, and means true.
   while IFS= read -r -d '' setting; do
     [[ "$setting" == *$'\n'* ]] || setting+=$'\n'true
-    git config --file "$WORKDIR/.git/config" --replace-all "${setting%%$'\n'*}" "${setting#*$'\n'}" || return 1
-  done < <(git -C "$REPO_ROOT" config -z --get-regexp "$SETTINGS")
+    config_lines "${setting%%$'\n'*}" "${setting#*$'\n'}"
+  done < <(git -C "$REPO_ROOT" config -z --get-regexp "$SETTINGS") >> "$WORKDIR/.git/config"
   # Git reads these two there with no setting naming them.
   if [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
     for setting in excludesFile:ignore attributesFile:attributes; do
@@ -276,7 +309,7 @@ count_changes() {
   done < "$WORKDIR/status"
 }
 
-# The filters that tracked files go through, as filters() writes their names. No git call
+# The commands of the filters that tracked files go through, as RUN and MISSING name them. No git call
 # per name: a repository can name thousands that are not set up.
 used_filters() {
   private_git ls-files -z | private_git check-attr -z --stdin filter 2>/dev/null \
@@ -284,16 +317,7 @@ used_filters() {
     | while IFS= read -r name; do printf '%q\n' "filter.$name.clean" "filter.$name.process"; done
 }
 # uses LIST: a tracked file goes through one of the filters in LIST, which ends in a line break.
-uses() { [[ -n "$1" && -n "$USED" ]] && grep -qxFf <(cut -f1 <<<"${1%$'\n'}") <<<"$USED"; }
-
-# The filters a git would run, given how to call it: the last value of each key, since
-# one set globally and again for the repository is listed twice. Quoted, to be one to a line.
-filters() {
-  local entry key
-  "$@" config -z --get-regexp "$FILTERS_SET" \
-    | while IFS= read -r -d '' entry; do key=${entry%%$'\n'*}; printf '%q\t%q\n' "$key" "${entry#"$key"}"; done \
-    | awk -F '\t' '{ last[$1] = $0 } END { for (key in last) print last[key] }' | sort
-}
+uses() { [[ -n "$1" && -n "$USED" ]] && grep -qxFf <(printf '%s' "$1") <<<"$USED"; }
 
 PROBLEM='' SUBMODULES='' FILTERS='' RUN='' MISSING='' USED='' SKIP=() TRACKED=0 UNTRACKED=0
 if ! WORKDIR=$(make_workdir 2>/dev/null); then
